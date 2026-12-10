@@ -1,0 +1,42 @@
+<resources>
+    <string name="app_name">SoilSense</string>
+
+    <!-- Navigation -->
+    <string name="nav_home">Home</string>
+    <string name="nav_history">History</string>
+    <string name="nav_tips">Tips</string>
+    <string name="nav_profile">Profile</string>
+
+    <!-- Auth & Create Account -->
+    <string name="auth_tagline">Precision Soil Intelligence for Every Plot</string>
+    <string name="auth_subtitle">Monitor soil humidity, soil pH, soil temperature, and NPK nutrients in real time with ESP32 sensor nodes and cloud-synced agronomy records.</string>
+    <string name="auth_tab_create">Create Account</string>
+    <string name="auth_tab_sign_in">Sign In</string>
+    <string name="auth_cta_create_google">Create Account with Google</string>
+    <string name="auth_cta_sign_in_google">Sign in with Google</string>
+    <string name="auth_security_note">Secured with Google Sign-In. New accounts complete a quick farm profile setup next.</string>
+    <string name="setup_title">Create Your SoilSense Account</string>
+    <string name="setup_subtitle">Tell us about your farm or garden so we can calibrate your soil targets and cloud workspace.</string>
+    <string name="setup_finish_button">Complete Account Setup</string>
+
+    <!-- Dashboard -->
+    <string name="dashboard_log_reading">Log Reading</string>
+    <string name="dashboard_sync_esp32">Sync ESP32</string>
+    <string name="dashboard_empty_plots_title">Add Your First Soil Plot</string>
+    <string name="dashboard_empty_plots_body">Create a field plot, greenhouse bed, or planter zone to start tracking soil telemetry and ESP32 sensor readings.</string>
+    <string name="dashboard_empty_readings_title">Waiting for First Reading</string>
+    <string name="dashboard_empty_readings_body">Connect your ESP32 sensor via Bluetooth or Wi-Fi, or log a manual soil measurement to see live gauges and agronomy insights.</string>
+
+    <!-- Devices / ESP32 -->
+    <string name="devices_title">ESP32 Sensor Hub</string>
+    <string name="devices_subtitle">Connect ESP32 hardware over Bluetooth Low Energy or local Wi-Fi HTTP to stream soil humidity, soil temperature, soil pH, and NPK telemetry.</string>
+    <string name="devices_scan_ble">Scan BLE Nodes</string>
+    <string name="devices_stop_scan">Stop Scan</string>
+    <string name="devices_add_wifi">Pair Wi-Fi ESP32</string>
+    <string name="devices_firmware_guide">ESP32 Setup &amp; Pinout Guide</string>
+
+    <!-- Account -->
+    <string name="account_title">Account &amp; Farm Profile</string>
+    <string name="account_save_changes">Save Profile Changes</string>
+    <string name="account_sign_out">Sign Out</string>
+</resources>

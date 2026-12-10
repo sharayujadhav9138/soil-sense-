@@ -1,0 +1,159 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>SoilSense – Smart Soil Monitoring</title>
+<style>
+:root{--g:#2e7d4f;--gd:#1b4d31;--gl:#e7f4ea;--br:#8a5a34;--bg:#f3f7f2;--card:#fff;--tx:#18271d;--mut:#5d7264;--line:#d5e3d8;--ok:#2e9a58;--warn:#d69a1e;--bad:#c4432f;--out:#dfe8df;
+box-sizing:border-box;padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px)}
+@media (prefers-color-scheme:dark){:root:not([data-theme="light"]){--bg:#0e1a12;--card:#172a1e;--gl:#1c3526;--tx:#e5f1e8;--mut:#9ab5a2;--line:#2a4433;--out:#070d09}}
+:root[data-theme="dark"]{--bg:#0e1a12;--card:#172a1e;--gl:#1c3526;--tx:#e5f1e8;--mut:#9ab5a2;--line:#2a4433;--out:#070d09}
+*{box-sizing:border-box}
+html,body{height:100%;margin:0}
+body{background:var(--out);color:var(--tx);font-family:"Segoe UI",Roboto,Helvetica,Arial,sans-serif;display:flex;justify-content:center;align-items:center}
+#phone{width:100%;max-width:400px;height:100%;max-height:820px;background:var(--bg);display:flex;flex-direction:column;position:relative;overflow:hidden}
+@media(min-width:500px){#phone{border-radius:28px;border:8px solid var(--gd);height:min(820px,96%)}}
+#screen{flex:1;overflow-y:auto;padding:16px}
+.bar{background:var(--g);color:#fff;padding:14px 16px;display:flex;justify-content:space-between;align-items:center}
+.bar b{font-size:1.15rem}
+.pill{font-size:.72rem;background:rgba(255,255,255,.2);border-radius:12px;padding:3px 9px;display:inline-flex;gap:5px;align-items:center}
+.dot{width:8px;height:8px;border-radius:50%;background:#7dffa3;display:inline-block}
+.card{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:14px;margin-bottom:12px}
+.card h3{margin:0 0 6px;font-size:.95rem}
+.mut{color:var(--mut);font-size:.85rem}
+h2{margin:4px 0 2px;font-size:1.3rem}
+.tiles{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+.tile{cursor:pointer;text-align:left;font:inherit;color:inherit;width:100%}
+.big{font-size:1.8rem;font-weight:700;line-height:1.1}
+.tag{font-size:.75rem;color:#fff;border-radius:10px;padding:2px 8px;display:inline-block}
+.npk{display:grid;grid-template-columns:repeat(3,1fr);gap:8px;text-align:center}
+.npk div{background:var(--gl);border-radius:10px;padding:8px 2px}
+.npk b{display:block;font-size:1.2rem}
+.npk small{color:var(--mut);font-size:.7rem}
+nav{display:flex;border-top:1px solid var(--line);background:var(--card)}
+nav button{flex:1;border:0;background:none;color:var(--mut);padding:9px 0;font-size:.75rem;cursor:pointer}
+nav button svg{display:block;margin:0 auto 2px}
+nav button.on{color:var(--g);font-weight:700}
+button.pri{width:100%;background:var(--g);color:#fff;border:0;border-radius:12px;padding:13px;font-size:1rem;font-weight:600;cursor:pointer}
+button.lnk{background:none;border:0;color:var(--g);font-weight:600;cursor:pointer;font-size:.9rem}
+button:focus-visible,input:focus-visible{outline:3px solid #7cc38f;outline-offset:2px}
+label{display:block;font-weight:600;font-size:.85rem;margin:12px 0 4px}
+input[type=email],input[type=password]{width:100%;padding:12px;border:1px solid var(--line);border-radius:10px;background:var(--card);color:var(--tx);font-size:1rem}
+.center{display:flex;flex-direction:column;align-items:center;justify-content:center;text-align:center;min-height:100%}
+.logo{width:84px;height:84px;border-radius:24px;background:var(--g);display:grid;place-items:center;margin-bottom:14px}
+.spin{width:26px;height:26px;border:3px solid var(--line);border-top-color:var(--g);border-radius:50%;animation:s 1s linear infinite;margin-top:24px}
+@keyframes s{to{transform:rotate(360deg)}}
+@media(prefers-reduced-motion:reduce){.spin{animation:none}}
+.scale{position:relative;height:10px;border-radius:6px;margin:14px 0 4px}
+.scale i{position:absolute;top:-5px;width:6px;height:20px;background:var(--tx);border-radius:3px;transform:translateX(-3px)}
+.row{display:flex;justify-content:space-between;align-items:center}
+.sw{width:44px;height:26px;border-radius:14px;background:var(--line);border:0;position:relative;cursor:pointer}
+.sw::after{content:"";position:absolute;top:3px;left:3px;width:20px;height:20px;border-radius:50%;background:#fff;transition:left .15s}
+.sw[aria-checked=true]{background:var(--g)}
+.sw[aria-checked=true]::after{left:21px}
+.err{color:var(--bad);font-size:.85rem;min-height:1.2em;margin-top:8px}
+.back{background:none;border:0;color:#fff;font-size:1.3rem;cursor:pointer;padding:0 8px 0 0}
+</style>
+</head>
+<body>
+<div id="phone">
+  <div id="screen"></div>
+  <nav id="nav" hidden></nav>
+</div>
+
+<script>
+/* ---------- Data layer ----------
+   In the real system this is GET /api/soil/latest and /api/soil/history from the Flask backend.
+   Set API_BASE to your server to use live ESP32 data; otherwise readings are simulated. */
+const API_BASE = "";
+let S = {device:"ESP32-01", ph:7.0, moist:65, n:420, p:18, k:200, at:Date.now()};
+const HIST = {days:["Mon","Tue","Wed","Thu","Fri","Sat","Sun"], moist:[58,61,64,60,66,63,65], ph:[6.8,6.9,7.0,6.9,6.9,7.0,7.0]};
+const jit=(v,a,d)=>+(v+(Math.random()-.5)*a).toFixed(d);
+async function refresh(){
+  let ok=false;
+  if(API_BASE){try{const r=await fetch(API_BASE+"/api/soil/latest");const j=await r.json();if(j&&j.ph!==undefined){S={...S,...j,at:Date.now()};ok=true;}}catch(e){}}
+  if(!ok){S.ph=Math.max(5,Math.min(8.5,jit(S.ph,.1,1)));S.moist=Math.round(Math.max(20,Math.min(90,S.moist+(Math.random()-.5)*4)));S.n=Math.round(S.n+(Math.random()-.5)*10);S.p=Math.round(S.p+(Math.random()-.5)*2);S.k=Math.round(S.k+(Math.random()-.5)*6);S.at=Date.now();}
+  if(["home","params","tips"].includes(view))render();
+}
+setInterval(refresh,8000);
+
+/* ---------- Analysis ---------- */
+const phSt=v=>v<6?["Acidic","var(--warn)"]:v>7.5?["Alkaline","var(--warn)"]:["Normal","var(--ok)"];
+const moSt=v=>v<40?["Dry","var(--warn)"]:v>80?["Too wet","var(--warn)"]:["Good","var(--ok)"];
+const nSt=v=>v<250?["Low","var(--warn)"]:["Good","var(--ok)"];
+const pSt=v=>v<15?["Low","var(--warn)"]:["Good","var(--ok)"];
+const kSt=v=>v<150?["Low","var(--warn)"]:["Good","var(--ok)"];
+function health(){const bad=[phSt(S.ph),moSt(S.moist),nSt(S.n),pSt(S.p),kSt(S.k)].filter(x=>x[1]!=="var(--ok)").length;
+  return bad===0?["GOOD","var(--ok)","Your soil conditions are healthy"]:bad<=2?["FAIR","var(--warn)","A few readings need attention"]:["POOR","var(--bad)","Several readings are out of range"];}
+function tips(){const t=[];
+  t.push(S.moist<40?["Water management","Soil is dry. Irrigate soon, preferably in the morning."]:S.moist>80?["Water management","Soil is too wet. Pause irrigation and check drainage."]:["Water management","Maintain current moisture level. Avoid unnecessary irrigation."]);
+  const nut=[];if(S.n<250)nut.push("nitrogen (add compost or green manure)");if(S.p<15)nut.push("phosphorus (add bone meal or PSB biofertilizer)");if(S.k<150)nut.push("potassium (add composted residue or wood ash)");
+  t.push(["Nutrient management",nut.length?"Low "+nut.join(", ")+".":"Monitor nitrogen and potassium levels during the next reading."]);
+  if(S.ph<6)t.push(["pH correction","Soil is acidic. Apply lime with compost as advised by a lab."]);
+  if(S.ph>7.5)t.push(["pH correction","Soil is alkaline. Add gypsum and organic matter."]);
+  t.push(["Next sensor check","Continue automatic monitoring every 30 seconds."]);return t;}
+const ago=()=>{const m=Math.floor((Date.now()-S.at)/60000);return m<1?"just now":m+" min ago";};
+
+/* ---------- UI ---------- */
+let view="splash",user="Sharayu",notif=true;
+const $=s=>document.getElementById(s);
+const ic={home:'<path d="M3 11l9-8 9 8v9a1 1 0 0 1-1 1h-5v-6H9v6H4a1 1 0 0 1-1-1z"/>',hist:'<path d="M3 3v18h18M7 15l4-5 3 3 5-7"/>',tips:'<path d="M9 18h6M10 22h4M12 2a7 7 0 0 0-4 12.7V16h8v-1.3A7 7 0 0 0 12 2z"/>',prof:'<circle cx="12" cy="8" r="4"/><path d="M4 21c0-4 4-6 8-6s8 2 8 6"/>'};
+const svg=p=>`<svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${p}</svg>`;
+const bar=(t,back)=>`<div class="bar"><span style="display:flex;align-items:center">${back?'<button class="back" data-go="home" aria-label="Back">&#8592;</button>':''}<b>${t}</b></span><span class="pill"><i class="dot"></i>ESP32 Connected</span></div>`;
+const tag=x=>`<span class="tag" style="background:${x[1]}">${x[0]}</span>`;
+const scale=(v,min,max,grad)=>`<div class="scale" style="background:${grad}"><i style="left:${Math.max(0,Math.min(100,(v-min)/(max-min)*100))}%"></i></div>`;
+
+const V={
+splash:()=>`<div class="center"><div class="logo">${svg('<path d="M12 21v-9M12 12C12 7 8 5 4 5c0 4 3 7 8 7zM12 14c0-4 3-6 8-6 0 4-3 7-8 6z"/>').replace('currentColor','#fff').replace('width="22" height="22"','width="46" height="46"')}</div>
+ <h2 style="font-size:1.8rem">SoilSense</h2><div class="mut">Smart Soil Monitoring</div><p style="margin-top:22px">Monitor your soil.<br>Grow healthier crops.</p><div class="spin" aria-hidden="true"></div><div class="mut" style="margin-top:10px">Connecting to your soil sensors...</div></div>`,
+login:()=>`<div style="padding-top:36px"><h2>Welcome Back!</h2><div class="mut">Monitor your soil anytime, anywhere</div>
+ <label for="em">Email</label><input id="em" type="email" placeholder="Enter your email" autocomplete="email">
+ <label for="pw">Password</label><input id="pw" type="password" placeholder="Enter password" autocomplete="current-password">
+ <div class="err" id="le" role="alert"></div><button class="pri" id="lg">Login</button>
+ <p class="mut" style="text-align:center;margin-top:18px">Don't have an account? <button class="lnk" id="ca">Create account</button></p></div>`,
+home:()=>{const h=health(),p=phSt(S.ph),m=moSt(S.moist),t=tips()[0];return bar("SoilSense")+`<div style="padding:16px"><h2>Good day, ${user}!</h2><div class="mut" style="margin-bottom:12px">Here is your soil health today.</div>
+ <div class="card" style="text-align:center"><span class="big" style="color:${h[1]}">${h[0]}</span><div class="mut">Overall Soil Health</div><div>${h[2]}</div></div>
+ <div class="tiles"><button class="card tile" data-go="params" aria-label="pH details"><h3>pH</h3><div class="big">${S.ph.toFixed(1)}</div>${tag(p)}</button>
+ <button class="card tile" data-go="params" aria-label="Moisture details"><h3>Moisture</h3><div class="big">${S.moist}%</div>${tag(m)}</button></div>
+ <div class="card"><h3>Nutrients</h3><div class="npk"><div><b>${S.n}</b>N mg/kg</div><div><b>${S.p}</b>P mg/kg</div><div><b>${S.k}</b>K mg/kg</div></div></div>
+ <div class="card"><h3>Today's Recommendation</h3><div>${t[1]}</div><div>Continue regular soil monitoring.</div></div>
+ <div class="mut" style="text-align:center">Updated ${ago()}</div></div>`},
+params:()=>bar("Soil Parameters",1)+`<div style="padding:16px">
+ <div class="card"><div class="row"><h3>pH Level</h3><b>${S.ph.toFixed(1)}</b></div>${scale(S.ph,4,10,"linear-gradient(90deg,#d9772b,#7bbf5a,#3a86c8)")}<div class="row mut"><span>Acidic</span><span>Alkaline</span></div></div>
+ <div class="card"><div class="row"><h3>Soil Moisture</h3><b>${S.moist}%</b></div>${scale(S.moist,0,100,"linear-gradient(90deg,#d9b56a,#6fb98a,#2f6fb0)")}<div class="row mut"><span>Dry</span><span>Wet</span></div></div>
+ <div class="card"><h3>NPK Nutrients</h3><div class="npk"><div><b>${S.n}</b>N mg/kg<br>${tag(nSt(S.n))}</div><div><b>${S.p}</b>P mg/kg<br>${tag(pSt(S.p))}</div><div><b>${S.k}</b>K mg/kg<br>${tag(kSt(S.k))}</div></div></div>
+ <div class="card"><div class="row"><h3>Sensor Status</h3><span class="tag" style="background:var(--ok)">ONLINE</span></div><div class="mut">All connected sensors are working normally.</div></div></div>`,
+history:()=>{const W=320,H=140,mx=[...HIST.moist],pts=mx.map((v,i)=>[20+i*(W-40)/6,H-20-(v-40)/40*(H-40)]);
+ const avgP=(HIST.ph.reduce((a,b)=>a+b)/7).toFixed(1),avgM=Math.round(mx.reduce((a,b)=>a+b)/7);
+ return bar("Soil History")+`<div style="padding:16px"><div class="card"><div class="row"><h3>Moisture Trend</h3><b>${S.moist}%</b></div><div class="mut">Last 7 days</div>
+ <svg viewBox="0 0 ${W} ${H}" width="100%" role="img" aria-label="Moisture trend for the last 7 days"><polyline fill="none" stroke="var(--g)" stroke-width="3" stroke-linejoin="round" points="${pts.map(p=>p.join(",")).join(" ")}"/>
+ ${pts.map((p,i)=>`<circle cx="${p[0]}" cy="${p[1]}" r="4" fill="var(--g)"/><text x="${p[0]}" y="${H-4}" text-anchor="middle" font-size="10" fill="var(--mut)">${HIST.days[i]}</text><text x="${p[0]}" y="${p[1]-8}" text-anchor="middle" font-size="9" fill="var(--mut)">${mx[i]}</text>`).join("")}</svg></div>
+ <div class="card"><h3>Weekly Summary</h3><div class="npk"><div><b>${avgP}</b>Average pH</div><div><b>${avgM}%</b>Avg. moisture</div><div><b>168</b>Readings</div></div></div></div>`},
+tips:()=>bar("Smart Recommendations")+`<div style="padding:16px"><div class="card" style="border-color:${health()[1]}"><h3>Soil Condition is ${health()[0][0]+health()[0].slice(1).toLowerCase()}</h3><div class="mut">${health()[0]==="GOOD"?"Current pH and moisture are within the recommended range.":health()[2]+"."}</div></div>
+ ${tips().map(t=>`<div class="card"><h3>${t[0]}</h3><div class="mut">${t[1]}</div></div>`).join("")}</div>`,
+profile:()=>bar("Profile")+`<div style="padding:16px"><div class="card row"><div><h3 style="font-size:1.1rem">${user} ${"Jadhav"}</h3><div class="mut">SoilSense User</div></div></div>
+ <div class="card"><h3>Connected Device</h3><div class="row"><b>${S.device}</b><span class="tag" style="background:var(--ok)">CONNECTED</span></div><div class="mut">Wi-Fi signal strong</div></div>
+ <div class="card"><h3>App Settings</h3><div class="row" style="padding:8px 0"><span id="nl">Notifications</span><button class="sw" id="sn" role="switch" aria-checked="${notif}" aria-labelledby="nl"></button></div>
+ <div class="row" style="padding:8px 0"><span>Sensor Calibration</span><button class="lnk" id="cal">Calibrate</button></div><div class="mut" id="cm" role="status"></div></div>
+ <button class="pri" id="lo" style="background:var(--bad)">Log out</button></div>`
+};
+const NAV=[["home","Home",ic.home],["history","History",ic.hist],["tips","Tips",ic.tips],["profile","Profile",ic.prof]];
+function go(v){view=v;render();}
+function render(){
+  const sc=$("screen"),top=sc.scrollTop;sc.innerHTML=V[view]();sc.style.padding=["splash","login"].includes(view)?"16px":"0";sc.scrollTop=top;
+  const nv=$("nav");nv.hidden=["splash","login"].includes(view);
+  const cur=view==="params"?"home":view;
+  nv.innerHTML=NAV.map(n=>`<button data-go="${n[0]}" class="${n[0]===cur?"on":""}" ${n[0]===cur?'aria-current="page"':""}>${svg(n[2])}${n[1]}</button>`).join("");
+  document.querySelectorAll("[data-go]").forEach(b=>b.onclick=()=>go(b.dataset.go));
+  if(view==="login"){const f=()=>{const e=$("em").value.trim();if(!/^\S+@\S+\.\S+$/.test(e)||!$("pw").value){$("le").textContent="Enter a valid email and your password.";return;}
+    user=e.split("@")[0].replace(/^./,c=>c.toUpperCase());go("home");};$("lg").onclick=f;$("pw").onkeydown=e=>{if(e.key==="Enter")f();};
+    $("ca").onclick=()=>{$("le").textContent="Account creation is not part of this prototype. Use any email and password to log in.";};}
+  if(view==="profile"){$("sn").onclick=()=>{notif=!notif;$("sn").setAttribute("aria-checked",notif);};
+    $("cal").onclick=()=>{$("cm").textContent="Calibration started. Keep the probes in a pH 7.0 buffer for 30 seconds.";};$("lo").onclick=()=>go("login");}
+}
+render();setTimeout(()=>{if(view==="splash")go("login");},2200);
+</script>
+</body>
+</html>
+

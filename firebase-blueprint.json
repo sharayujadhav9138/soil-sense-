@@ -1,0 +1,310 @@
+{
+  "entities": {
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "SoilSense farmer/grower account profile created after Google Sign-In.",
+      "type": "object",
+      "properties": {
+        "userId": {
+          "type": "string",
+          "description": "Authenticated Firebase UID matching the document ID."
+        },
+        "fullName": {
+          "type": "string",
+          "description": "Full display name of the user."
+        },
+        "email": {
+          "type": "string",
+          "description": "User email address from Google account."
+        },
+        "farmName": {
+          "type": "string",
+          "description": "Name of the farm, greenhouse, or garden."
+        },
+        "location": {
+          "type": "string",
+          "description": "Region or city of the farm."
+        },
+        "soilType": {
+          "type": "string",
+          "enum": ["LOAM", "CLAY", "SANDY", "SILT", "PEAT", "CHALKY"],
+          "description": "Primary soil classification."
+        },
+        "farmScale": {
+          "type": "string",
+          "enum": ["HOME_GARDEN", "GREENHOUSE", "SMALLHOLDER", "COMMERCIAL"],
+          "description": "Scale of operation."
+        },
+        "tempUnit": {
+          "type": "string",
+          "enum": ["CELSIUS", "FAHRENHEIT"],
+          "description": "Preferred temperature display unit."
+        },
+        "profileCompleted": {
+          "type": "boolean",
+          "description": "Whether the user completed the Create Account profile setup."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Creation timestamp written via FieldValue.serverTimestamp()."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Last update timestamp written via FieldValue.serverTimestamp()."
+        }
+      },
+      "required": [
+        "userId",
+        "fullName",
+        "email",
+        "farmName",
+        "location",
+        "soilType",
+        "farmScale",
+        "tempUnit",
+        "profileCompleted",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "SoilPlot": {
+      "title": "SoilPlot",
+      "description": "A monitored agricultural plot, greenhouse bed, or planter zone.",
+      "type": "object",
+      "properties": {
+        "userId": {
+          "type": "string",
+          "description": "Owner UID."
+        },
+        "name": {
+          "type": "string",
+          "description": "Display name of the field plot or zone."
+        },
+        "cropType": {
+          "type": "string",
+          "description": "Crop or plant grown in this plot."
+        },
+        "soilType": {
+          "type": "string",
+          "enum": ["LOAM", "CLAY", "SANDY", "SILT", "PEAT", "CHALKY"],
+          "description": "Soil type for this specific zone."
+        },
+        "areaSqm": {
+          "type": "number",
+          "description": "Plot area in square meters."
+        },
+        "moistureMin": {
+          "type": "number",
+          "description": "Minimum optimal soil moisture percentage."
+        },
+        "moistureMax": {
+          "type": "number",
+          "description": "Maximum optimal soil moisture percentage."
+        },
+        "phMin": {
+          "type": "number",
+          "description": "Minimum optimal soil pH."
+        },
+        "phMax": {
+          "type": "number",
+          "description": "Maximum optimal soil pH."
+        },
+        "linkedDeviceId": {
+          "type": "string",
+          "description": "Optional ESP32 device ID assigned to this plot."
+        },
+        "notes": {
+          "type": "string",
+          "description": "Optional agronomy notes for this plot."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Creation timestamp written via FieldValue.serverTimestamp()."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Last update timestamp written via FieldValue.serverTimestamp()."
+        }
+      },
+      "required": [
+        "userId",
+        "name",
+        "cropType",
+        "soilType",
+        "areaSqm",
+        "moistureMin",
+        "moistureMax",
+        "phMin",
+        "phMax",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "Esp32Device": {
+      "title": "Esp32Device",
+      "description": "Paired ESP32 soil sensor node connected via BLE or local Wi-Fi HTTP.",
+      "type": "object",
+      "properties": {
+        "userId": {
+          "type": "string",
+          "description": "Owner UID."
+        },
+        "name": {
+          "type": "string",
+          "description": "Friendly name of the ESP32 node."
+        },
+        "connectionType": {
+          "type": "string",
+          "enum": ["BLE", "WIFI"],
+          "description": "Transport mode for connecting to the ESP32."
+        },
+        "address": {
+          "type": "string",
+          "description": "BLE MAC address or local Wi-Fi HTTP endpoint URL."
+        },
+        "assignedPlotId": {
+          "type": "string",
+          "description": "Optional plot ID where this sensor node is deployed."
+        },
+        "firmwareVersion": {
+          "type": "string",
+          "description": "Optional ESP32 firmware version string."
+        },
+        "batteryPercent": {
+          "type": "number",
+          "description": "Last reported battery percentage (0-100)."
+        },
+        "dryCalibrationRaw": {
+          "type": "number",
+          "description": "ESP32 ADC raw value in dry air (0-4095)."
+        },
+        "wetCalibrationRaw": {
+          "type": "number",
+          "description": "ESP32 ADC raw value in water (0-4095)."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Creation timestamp written via FieldValue.serverTimestamp()."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Last update timestamp written via FieldValue.serverTimestamp()."
+        }
+      },
+      "required": [
+        "userId",
+        "name",
+        "connectionType",
+        "address",
+        "batteryPercent",
+        "dryCalibrationRaw",
+        "wetCalibrationRaw",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "SensorReading": {
+      "title": "SensorReading",
+      "description": "Timestamped soil telemetry snapshot from ESP32 BLE, ESP32 Wi-Fi, or manual entry.",
+      "type": "object",
+      "properties": {
+        "userId": {
+          "type": "string",
+          "description": "Owner UID."
+        },
+        "plotId": {
+          "type": "string",
+          "description": "Target soil plot document ID."
+        },
+        "deviceId": {
+          "type": "string",
+          "description": "Optional ESP32 device document ID."
+        },
+        "source": {
+          "type": "string",
+          "enum": ["MANUAL", "ESP32_BLE", "ESP32_WIFI"],
+          "description": "Origin of the sensor reading."
+        },
+        "moisturePercent": {
+          "type": "number",
+          "description": "Soil humidity / moisture percentage (0-100)."
+        },
+        "temperatureC": {
+          "type": "number",
+          "description": "Soil temperature in Celsius (-40 to 85)."
+        },
+        "ph": {
+          "type": "number",
+          "description": "Soil pH level (0 to 14)."
+        },
+        "nitrogenPpm": {
+          "type": "number",
+          "description": "Soil Nitrogen content in mg/kg (0 to 2000)."
+        },
+        "phosphorusPpm": {
+          "type": "number",
+          "description": "Soil Phosphorus content in mg/kg (0 to 2000)."
+        },
+        "potassiumPpm": {
+          "type": "number",
+          "description": "Soil Potassium content in mg/kg (0 to 2000)."
+        },
+        "batteryPercent": {
+          "type": "number",
+          "description": "Optional sensor battery percentage at reading time."
+        },
+        "note": {
+          "type": "string",
+          "description": "Optional field observation note."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Reading timestamp written via FieldValue.serverTimestamp()."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Last update timestamp written via FieldValue.serverTimestamp()."
+        }
+      },
+      "required": [
+        "userId",
+        "plotId",
+        "source",
+        "moisturePercent",
+        "temperatureC",
+        "ph",
+        "nitrogenPpm",
+        "phosphorusPpm",
+        "potassiumPpm",
+        "createdAt",
+        "updatedAt"
+      ]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserProfile" },
+      "description": "Private user account and farm profile settings."
+    },
+    "/users/{userId}/plots/{plotId}": {
+      "schema": { "$ref": "#/entities/SoilPlot" },
+      "description": "User-owned soil monitoring plots and target thresholds."
+    },
+    "/users/{userId}/devices/{deviceId}": {
+      "schema": { "$ref": "#/entities/Esp32Device" },
+      "description": "User-owned ESP32 BLE and Wi-Fi sensor node registrations."
+    },
+    "/users/{userId}/readings/{readingId}": {
+      "schema": { "$ref": "#/entities/SensorReading" },
+      "description": "User-owned historical soil sensor telemetry readings."
+    }
+  }
+}

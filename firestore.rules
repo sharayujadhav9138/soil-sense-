@@ -1,0 +1,251 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // Global default-deny safety net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // --- GLOBAL PRIMITIVE HELPERS ---
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isOwner(userId) {
+      return isSignedIn() && request.auth.uid == userId;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isValidTimestamp(ts) {
+      return ts is timestamp && ts <= request.time;
+    }
+
+    function isValidSoilType(value) {
+      return value is string && value in ['LOAM', 'CLAY', 'SANDY', 'SILT', 'PEAT', 'CHALKY'];
+    }
+
+    function isValidFarmScale(value) {
+      return value is string && value in ['HOME_GARDEN', 'GREENHOUSE', 'SMALLHOLDER', 'COMMERCIAL'];
+    }
+
+    function isValidTempUnit(value) {
+      return value is string && value in ['CELSIUS', 'FAHRENHEIT'];
+    }
+
+    function isValidConnectionType(value) {
+      return value is string && value in ['BLE', 'WIFI'];
+    }
+
+    function isValidReadingSource(value) {
+      return value is string && value in ['MANUAL', 'ESP32_BLE', 'ESP32_WIFI'];
+    }
+
+    // --- ENTITY VALIDATION BLUEPRINTS ---
+    function isValidUserProfile(data) {
+      return data.userId is string && data.userId == request.auth.uid &&
+             data.fullName is string && data.fullName.size() >= 1 && data.fullName.size() <= 80 &&
+             data.email is string && data.email.size() <= 120 &&
+             data.farmName is string && data.farmName.size() >= 1 && data.farmName.size() <= 100 &&
+             data.location is string && data.location.size() <= 120 &&
+             isValidSoilType(data.soilType) &&
+             isValidFarmScale(data.farmScale) &&
+             isValidTempUnit(data.tempUnit) &&
+             data.profileCompleted is bool &&
+             isValidTimestamp(data.createdAt) &&
+             isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidSoilPlot(data) {
+      return data.userId is string && data.userId == request.auth.uid &&
+             data.name is string && data.name.size() >= 1 && data.name.size() <= 80 &&
+             data.cropType is string && data.cropType.size() >= 1 && data.cropType.size() <= 60 &&
+             isValidSoilType(data.soilType) &&
+             data.areaSqm is number && data.areaSqm >= 0 && data.areaSqm <= 10000000 &&
+             data.moistureMin is number && data.moistureMin >= 0 && data.moistureMin <= 100 &&
+             data.moistureMax is number && data.moistureMax >= data.moistureMin && data.moistureMax <= 100 &&
+             data.phMin is number && data.phMin >= 0 && data.phMin <= 14 &&
+             data.phMax is number && data.phMax >= data.phMin && data.phMax <= 14 &&
+             (!('linkedDeviceId' in data) || data.linkedDeviceId == null || (data.linkedDeviceId is string && data.linkedDeviceId.size() <= 128)) &&
+             (!('notes' in data) || data.notes == null || (data.notes is string && data.notes.size() <= 500)) &&
+             isValidTimestamp(data.createdAt) &&
+             isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidEsp32Device(data) {
+      return data.userId is string && data.userId == request.auth.uid &&
+             data.name is string && data.name.size() >= 1 && data.name.size() <= 80 &&
+             isValidConnectionType(data.connectionType) &&
+             data.address is string && data.address.size() >= 1 && data.address.size() <= 200 &&
+             (!('assignedPlotId' in data) || data.assignedPlotId == null || (data.assignedPlotId is string && data.assignedPlotId.size() <= 128)) &&
+             (!('firmwareVersion' in data) || data.firmwareVersion == null || (data.firmwareVersion is string && data.firmwareVersion.size() <= 40)) &&
+             data.batteryPercent is number && data.batteryPercent >= 0 && data.batteryPercent <= 100 &&
+             data.dryCalibrationRaw is number && data.dryCalibrationRaw >= 0 && data.dryCalibrationRaw <= 4095 &&
+             data.wetCalibrationRaw is number && data.wetCalibrationRaw >= 0 && data.wetCalibrationRaw <= 4095 &&
+             isValidTimestamp(data.createdAt) &&
+             isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidSensorReading(data) {
+      return data.userId is string && data.userId == request.auth.uid &&
+             data.plotId is string && isValidId(data.plotId) &&
+             (!('deviceId' in data) || data.deviceId == null || (data.deviceId is string && data.deviceId.size() <= 128)) &&
+             isValidReadingSource(data.source) &&
+             data.moisturePercent is number && data.moisturePercent >= 0 && data.moisturePercent <= 100 &&
+             data.temperatureC is number && data.temperatureC >= -40 && data.temperatureC <= 85 &&
+             data.ph is number && data.ph >= 0 && data.ph <= 14 &&
+             data.nitrogenPpm is number && data.nitrogenPpm >= 0 && data.nitrogenPpm <= 2000 &&
+             data.phosphorusPpm is number && data.phosphorusPpm >= 0 && data.phosphorusPpm <= 2000 &&
+             data.potassiumPpm is number && data.potassiumPpm >= 0 && data.potassiumPpm <= 2000 &&
+             (!('batteryPercent' in data) || data.batteryPercent == null || (data.batteryPercent is number && data.batteryPercent >= 0 && data.batteryPercent <= 100)) &&
+             (!('note' in data) || data.note == null || (data.note is string && data.note.size() <= 300)) &&
+             isValidTimestamp(data.createdAt) &&
+             isValidTimestamp(data.updatedAt);
+    }
+
+    // --- USER PROFILE (PII strictly owner-isolated) ---
+    match /users/{userId} {
+      allow get: if isOwner(userId) && isValidId(userId);
+      allow list: if false;
+
+      allow create: if isOwner(userId) &&
+                       isValidId(userId) &&
+                       incoming().keys().hasAll([
+                         'userId', 'fullName', 'email', 'farmName', 'location',
+                         'soilType', 'farmScale', 'tempUnit', 'profileCompleted',
+                         'createdAt', 'updatedAt'
+                       ]) &&
+                       incoming().keys().hasOnly([
+                         'userId', 'fullName', 'email', 'farmName', 'location',
+                         'soilType', 'farmScale', 'tempUnit', 'profileCompleted',
+                         'createdAt', 'updatedAt'
+                       ]) &&
+                       isValidUserProfile(incoming());
+
+      allow update: if isOwner(userId) &&
+                       isValidId(userId) &&
+                       isValidUserProfile(incoming()) &&
+                       incoming().userId == existing().userId &&
+                       incoming().createdAt == existing().createdAt &&
+                       incoming().diff(existing()).affectedKeys().hasOnly([
+                         'fullName', 'email', 'farmName', 'location',
+                         'soilType', 'farmScale', 'tempUnit', 'profileCompleted',
+                         'updatedAt'
+                       ]);
+
+      allow delete: if isOwner(userId) && isValidId(userId);
+
+      // --- SOIL PLOTS SUBCOLLECTION ---
+      match /plots/{plotId} {
+        allow get: if isOwner(userId) && isValidId(plotId);
+        allow list: if isOwner(userId);
+
+        allow create: if isOwner(userId) &&
+                         isValidId(plotId) &&
+                         incoming().keys().hasAll([
+                           'userId', 'name', 'cropType', 'soilType', 'areaSqm',
+                           'moistureMin', 'moistureMax', 'phMin', 'phMax',
+                           'createdAt', 'updatedAt'
+                         ]) &&
+                         incoming().keys().hasOnly([
+                           'userId', 'name', 'cropType', 'soilType', 'areaSqm',
+                           'moistureMin', 'moistureMax', 'phMin', 'phMax',
+                           'linkedDeviceId', 'notes', 'createdAt', 'updatedAt'
+                         ]) &&
+                         isValidSoilPlot(incoming());
+
+        allow update: if isOwner(userId) &&
+                         isValidId(plotId) &&
+                         isValidSoilPlot(incoming()) &&
+                         incoming().userId == existing().userId &&
+                         incoming().createdAt == existing().createdAt &&
+                         incoming().diff(existing()).affectedKeys().hasOnly([
+                           'name', 'cropType', 'soilType', 'areaSqm',
+                           'moistureMin', 'moistureMax', 'phMin', 'phMax',
+                           'linkedDeviceId', 'notes', 'updatedAt'
+                         ]);
+
+        allow delete: if isOwner(userId) && isValidId(plotId);
+      }
+
+      // --- ESP32 DEVICES SUBCOLLECTION ---
+      match /devices/{deviceId} {
+        allow get: if isOwner(userId) && isValidId(deviceId);
+        allow list: if isOwner(userId);
+
+        allow create: if isOwner(userId) &&
+                         isValidId(deviceId) &&
+                         incoming().keys().hasAll([
+                           'userId', 'name', 'connectionType', 'address',
+                           'batteryPercent', 'dryCalibrationRaw', 'wetCalibrationRaw',
+                           'createdAt', 'updatedAt'
+                         ]) &&
+                         incoming().keys().hasOnly([
+                           'userId', 'name', 'connectionType', 'address',
+                           'assignedPlotId', 'firmwareVersion', 'batteryPercent',
+                           'dryCalibrationRaw', 'wetCalibrationRaw',
+                           'createdAt', 'updatedAt'
+                         ]) &&
+                         isValidEsp32Device(incoming());
+
+        allow update: if isOwner(userId) &&
+                         isValidId(deviceId) &&
+                         isValidEsp32Device(incoming()) &&
+                         incoming().userId == existing().userId &&
+                         incoming().createdAt == existing().createdAt &&
+                         incoming().diff(existing()).affectedKeys().hasOnly([
+                           'name', 'connectionType', 'address',
+                           'assignedPlotId', 'firmwareVersion', 'batteryPercent',
+                           'dryCalibrationRaw', 'wetCalibrationRaw', 'updatedAt'
+                         ]);
+
+        allow delete: if isOwner(userId) && isValidId(deviceId);
+      }
+
+      // --- SENSOR READINGS SUBCOLLECTION ---
+      match /readings/{readingId} {
+        allow get: if isOwner(userId) && isValidId(readingId);
+        allow list: if isOwner(userId);
+
+        allow create: if isOwner(userId) &&
+                         isValidId(readingId) &&
+                         incoming().keys().hasAll([
+                           'userId', 'plotId', 'source', 'moisturePercent',
+                           'temperatureC', 'ph', 'nitrogenPpm', 'phosphorusPpm',
+                           'potassiumPpm', 'createdAt', 'updatedAt'
+                         ]) &&
+                         incoming().keys().hasOnly([
+                           'userId', 'plotId', 'deviceId', 'source', 'moisturePercent',
+                           'temperatureC', 'ph', 'nitrogenPpm', 'phosphorusPpm',
+                           'potassiumPpm', 'batteryPercent', 'note',
+                           'createdAt', 'updatedAt'
+                         ]) &&
+                         isValidSensorReading(incoming()) &&
+                         exists(/databases/$(database)/documents/users/$(userId)/plots/$(incoming().plotId));
+
+        allow update: if isOwner(userId) &&
+                         isValidId(readingId) &&
+                         isValidSensorReading(incoming()) &&
+                         incoming().userId == existing().userId &&
+                         incoming().plotId == existing().plotId &&
+                         incoming().createdAt == existing().createdAt &&
+                         incoming().diff(existing()).affectedKeys().hasOnly([
+                           'note', 'updatedAt'
+                         ]);
+
+        allow delete: if isOwner(userId) && isValidId(readingId);
+      }
+    }
+  }
+}

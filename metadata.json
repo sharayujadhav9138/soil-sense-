@@ -1,0 +1,6 @@
+{
+  "name": "SoilSense",
+  "description": "Smart soil monitoring Android app with account creation, cloud-synced field plots, sensor trend analytics, and ESP32 BLE and Wi-Fi sensor connectivity.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
