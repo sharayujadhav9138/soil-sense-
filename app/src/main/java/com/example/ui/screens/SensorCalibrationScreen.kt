@@ -15,6 +15,9 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Memory
@@ -24,32 +27,42 @@ import androidx.compose.material.icons.rounded.Science
 import androidx.compose.material.icons.rounded.WaterDrop
 import androidx.compose.material3.Button
 import androidx.compose.material3.FilledTonalButton
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.data.model.Esp32Device
 import com.example.hardware.BleHardwareState
 import com.example.hardware.BleLinkStatus
+import com.example.hardware.CalibrationStore
 import com.example.localization.LocalAppStrings
 import com.example.ui.components.SoilSenseTopBar
 import com.example.ui.theme.JetBrainsMonoFontFamily
 import kotlinx.coroutines.delay
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
 
 @Composable
 fun SensorCalibrationScreen(
@@ -57,9 +70,19 @@ fun SensorCalibrationScreen(
     bleState: BleHardwareState,
     onBack: () -> Unit,
     onOpenDevices: () -> Unit,
-    onCalibrationComplete: () -> Unit
+    onCalibrationComplete: (String) -> Unit
 ) {
+    val context = LocalContext.current
     val strings = LocalAppStrings.current
+    var selectedDeviceId by rememberSaveable { mutableStateOf<String?>(devices.firstOrNull()?.id) }
+    var calibrationRecord by remember(selectedDeviceId) {
+        mutableStateOf(CalibrationStore.loadPhCalibration(context, selectedDeviceId))
+    }
+    var bufferReadingText by rememberSaveable {
+        mutableStateOf(
+            bleState.lastTelemetry?.ph?.let { String.format(Locale.US, "%.2f", it) } ?: "7.00"
+        )
+    }
     var timerRunning by remember { mutableStateOf(false) }
     var remainingSeconds by remember { mutableIntStateOf(30) }
 
@@ -133,6 +156,61 @@ fun SensorCalibrationScreen(
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
 
+                            if (devices.isNotEmpty()) {
+                                LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    items(devices, key = { it.id }) { dev ->
+                                        FilterChip(
+                                            selected = selectedDeviceId == dev.id,
+                                            onClick = { selectedDeviceId = dev.id },
+                                            label = { Text(dev.name) }
+                                        )
+                                    }
+                                    item {
+                                        FilterChip(
+                                            selected = selectedDeviceId == null,
+                                            onClick = { selectedDeviceId = null },
+                                            label = { Text("Default Probe") }
+                                        )
+                                    }
+                                }
+                            }
+
+                            val parsedBufferPh = bufferReadingText.toDoubleOrNull()?.coerceIn(4.0, 10.0)
+                            val previewOffset = parsedBufferPh?.let { (7.0 - it).coerceIn(-3.0, 3.0) }
+                            OutlinedTextField(
+                                value = bufferReadingText,
+                                onValueChange = { bufferReadingText = it },
+                                label = { Text("Measured probe value in pH 7.0 buffer") },
+                                supportingText = {
+                                    val savedText = if (calibrationRecord.lastCalibratedAtMs > 0L) {
+                                        val dateStr = SimpleDateFormat("MMM d, h:mm a", Locale.getDefault())
+                                            .format(Date(calibrationRecord.lastCalibratedAtMs))
+                                        "Saved offset: ${String.format(Locale.US, "%+.2f", calibrationRecord.offsetPh)} pH ($dateStr)"
+                                    } else {
+                                        "No saved offset yet (0.00 pH)"
+                                    }
+                                    val previewText = previewOffset?.let {
+                                        " • New offset: ${String.format(Locale.US, "%+.2f", it)} pH"
+                                    }.orEmpty()
+                                    Text(savedText + previewText)
+                                },
+                                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                                singleLine = true,
+                                modifier = Modifier.fillMaxWidth()
+                            )
+
+                            if (calibrationRecord.lastCalibratedAtMs > 0L) {
+                                TextButton(
+                                    onClick = {
+                                        CalibrationStore.resetPhCalibration(context, selectedDeviceId)
+                                        calibrationRecord = CalibrationStore.loadPhCalibration(context, selectedDeviceId)
+                                        bufferReadingText = "7.00"
+                                    }
+                                ) {
+                                    Text("Reset saved pH offset")
+                                }
+                            }
+
                             Surface(
                                 shape = MaterialTheme.shapes.medium,
                                 color = MaterialTheme.colorScheme.primaryContainer,
@@ -173,7 +251,12 @@ fun SensorCalibrationScreen(
                                 if (remainingSeconds == 0) {
                                     Button(
                                         onClick = {
-                                            onCalibrationComplete()
+                                            val measured = (bufferReadingText.toDoubleOrNull() ?: 7.0).coerceIn(4.0, 10.0)
+                                            val saved = CalibrationStore.savePhCalibration(context, selectedDeviceId, measured)
+                                            calibrationRecord = saved
+                                            onCalibrationComplete(
+                                                "pH 7.0 calibration saved (${String.format(Locale.US, "%+.2f", saved.offsetPh)} pH offset applied)."
+                                            )
                                             onBack()
                                         },
                                         shape = MaterialTheme.shapes.medium,

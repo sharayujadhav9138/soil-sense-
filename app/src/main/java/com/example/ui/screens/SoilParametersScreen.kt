@@ -285,7 +285,7 @@ fun SoilParametersScreen(
 
                     // 3. Soil Temperature Card
                     item {
-                        val tempStatus = AgronomyAdvisor.tempStatus(latestReading.temperatureC, strings)
+                        val tempStatus = AgronomyAdvisor.tempStatus(latestReading.temperatureC, strings, plot)
                         Surface(
                             shape = MaterialTheme.shapes.large,
                             color = MaterialTheme.colorScheme.surface,
@@ -342,9 +342,9 @@ fun SoilParametersScreen(
 
                     // 4. NPK Nutrients Card
                     item {
-                        val nStatus = AgronomyAdvisor.nitrogenStatus(latestReading.nitrogenPpm, strings)
-                        val pStatus = AgronomyAdvisor.phosphorusStatus(latestReading.phosphorusPpm, strings)
-                        val kStatus = AgronomyAdvisor.potassiumStatus(latestReading.potassiumPpm, strings)
+                        val nStatus = AgronomyAdvisor.nitrogenStatus(latestReading.nitrogenPpm, strings, plot)
+                        val pStatus = AgronomyAdvisor.phosphorusStatus(latestReading.phosphorusPpm, strings, plot)
+                        val kStatus = AgronomyAdvisor.potassiumStatus(latestReading.potassiumPpm, strings, plot)
 
                         Surface(
                             shape = MaterialTheme.shapes.large,

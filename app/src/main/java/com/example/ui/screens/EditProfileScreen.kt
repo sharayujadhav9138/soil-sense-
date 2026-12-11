@@ -160,7 +160,7 @@ fun EditProfileScreen(
                                     FilterChip(
                                         selected = soilType == item,
                                         onClick = { soilType = item },
-                                        label = { Text(item.label) }
+                                        label = { Text(strings.soilTypeLabel(item)) }
                                     )
                                 }
                             }
@@ -174,7 +174,7 @@ fun EditProfileScreen(
                                     FilterChip(
                                         selected = farmScale == item,
                                         onClick = { farmScale = item },
-                                        label = { Text(item.label) }
+                                        label = { Text(strings.farmScaleLabel(item)) }
                                     )
                                 }
                             }
@@ -185,7 +185,7 @@ fun EditProfileScreen(
                                     FilterChip(
                                         selected = tempUnit == unit,
                                         onClick = { tempUnit = unit },
-                                        label = { Text(unit.label) }
+                                        label = { Text(strings.tempUnitLabel(unit)) }
                                     )
                                 }
                             }

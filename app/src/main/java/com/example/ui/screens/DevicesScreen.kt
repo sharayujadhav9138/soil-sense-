@@ -58,6 +58,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -81,10 +82,12 @@ import com.example.hardware.BleHardwareState
 import com.example.hardware.BleLinkStatus
 import com.example.hardware.DiscoveredBleNode
 import com.example.hardware.Esp32BleManager
+import com.example.hardware.Esp32WifiClient
 import com.example.localization.LocalAppStrings
 import com.example.ui.components.SoilSenseTopBar
 import com.example.ui.theme.JetBrainsMonoFontFamily
 import com.example.ui.theme.LocalSoilTelemetryColors
+import kotlinx.coroutines.launch
 import java.util.Locale
 
 @Composable
@@ -115,6 +118,8 @@ fun DevicesScreen(
     ) -> Unit,
     onDeleteDevice: (String) -> Unit,
     onSyncWifiDevice: (Esp32Device) -> Unit,
+    onProvisionWifiOverBle: (ssid: String, password: String) -> Unit = { _, _ -> },
+    onStartBleBackgroundService: (String) -> Unit = {},
     onShowMessage: (String) -> Unit,
     onOpenFirmwareGuide: () -> Unit,
     onBack: (() -> Unit)? = null
@@ -124,6 +129,7 @@ fun DevicesScreen(
     val strings = LocalAppStrings.current
 
     var showAddWifiDialog by remember { mutableStateOf(false) }
+    var showProvisionWifiDialog by remember { mutableStateOf(false) }
     var editingDevice by remember { mutableStateOf<Esp32Device?>(null) }
     var pendingBleConnect by remember { mutableStateOf<Pair<String, String>?>(null) }
 
@@ -377,6 +383,29 @@ fun DevicesScreen(
                                     )
                                 }
                             }
+
+                            if (bleState.status == BleLinkStatus.CONNECTED) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    FilledTonalButton(
+                                        onClick = { showProvisionWifiDialog = true },
+                                        modifier = Modifier.weight(1f)
+                                    ) {
+                                        Text(strings.provisionWifiTitle)
+                                    }
+                                    OutlinedButton(
+                                        onClick = {
+                                            onStartBleBackgroundService(bleState.connectedName ?: "ESP32")
+                                            onShowMessage("Background BLE monitoring notification started.")
+                                        },
+                                        modifier = Modifier.weight(1f)
+                                    ) {
+                                        Text("Keep Alive")
+                                    }
+                                }
+                            }
                         }
                     }
                 }
@@ -491,6 +520,16 @@ fun DevicesScreen(
             onAdd = { name, url, plotId, dryCal, wetCal ->
                 showAddWifiDialog = false
                 onRegisterDevice(name, ConnectionType.WIFI, url, plotId, dryCal, wetCal)
+            }
+        )
+    }
+
+    if (showProvisionWifiDialog) {
+        ProvisionWifiOverBleDialog(
+            onDismiss = { showProvisionWifiDialog = false },
+            onSend = { ssid, pass ->
+                showProvisionWifiDialog = false
+                onProvisionWifiOverBle(ssid, pass)
             }
         )
     }
@@ -680,8 +719,11 @@ private fun AddWifiEsp32Dialog(
     onDismiss: () -> Unit,
     onAdd: (name: String, endpointUrl: String, plotId: String?, dryCal: Double, wetCal: Double) -> Unit
 ) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
     var name by rememberSaveable { mutableStateOf("ESP32 Soil Node 1") }
-    var endpoint by rememberSaveable { mutableStateOf("http://192.168.4.1/api/sensors") }
+    var endpoint by rememberSaveable { mutableStateOf("http://soilsense.local/api/sensors") }
+    var isDiscovering by remember { mutableStateOf(false) }
     var selectedPlotId by rememberSaveable { mutableStateOf(plots.firstOrNull()?.id) }
     var dryCal by rememberSaveable { mutableStateOf("3200") }
     var wetCal by rememberSaveable { mutableStateOf("1350") }
@@ -708,10 +750,28 @@ private fun AddWifiEsp32Dialog(
                     value = endpoint,
                     onValueChange = { endpoint = it; errorText = null },
                     label = { Text("ESP32 HTTP Endpoint *") },
-                    placeholder = { Text("http://192.168.1.50/api/sensors") },
+                    placeholder = { Text("http://soilsense.local/api/sensors") },
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth().testTag("wifi_device_url_input")
                 )
+                TextButton(
+                    onClick = {
+                        isDiscovering = true
+                        scope.launch {
+                            val discovered = Esp32WifiClient().discoverMdnsEndpoint(context)
+                            isDiscovering = false
+                            if (discovered != null) {
+                                endpoint = discovered
+                                errorText = null
+                            } else {
+                                errorText = "No soilsense.local mDNS node found on Wi-Fi. Enter IP manually (e.g. 192.168.4.1/api/sensors)."
+                            }
+                        }
+                    },
+                    enabled = !isDiscovering
+                ) {
+                    Text(if (isDiscovering) "Searching LAN (mDNS)..." else "Auto-Discover soilsense.local on Wi-Fi")
+                }
                 if (plots.isNotEmpty()) {
                     Text("Assign to Soil Plot", style = MaterialTheme.typography.labelMedium)
                     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -750,15 +810,21 @@ private fun AddWifiEsp32Dialog(
         confirmButton = {
             Button(
                 onClick = {
+                    val dry = dryCal.toDoubleOrNull()
+                    val wet = wetCal.toDoubleOrNull()
+                    val cleanUrl = endpoint.trim()
                     when {
                         name.isBlank() -> errorText = "Enter a name for this ESP32 node."
-                        endpoint.isBlank() -> errorText = "Enter the ESP32 local IP or HTTP endpoint."
+                        cleanUrl.isBlank() || cleanUrl.contains(" ") -> errorText = "Enter a valid ESP32 local IP or HTTP endpoint."
+                        dry == null || dry !in 0.0..4095.0 -> errorText = "ADC Dry must be between 0 and 4095."
+                        wet == null || wet !in 0.0..4095.0 -> errorText = "ADC Wet must be between 0 and 4095."
+                        kotlin.math.abs(dry - wet) < 1.0 -> errorText = "ADC Dry and ADC Wet values must differ."
                         else -> onAdd(
                             name.trim(),
-                            endpoint.trim(),
+                            cleanUrl,
                             selectedPlotId,
-                            (dryCal.toDoubleOrNull() ?: 3200.0).coerceIn(0.0, 4095.0),
-                            (wetCal.toDoubleOrNull() ?: 1350.0).coerceIn(0.0, 4095.0)
+                            dry,
+                            wet
                         )
                     }
                 },
@@ -785,6 +851,7 @@ private fun EditEsp32Dialog(
     var selectedPlotId by rememberSaveable { mutableStateOf(device.assignedPlotId) }
     var dryCal by rememberSaveable { mutableStateOf(device.dryCalibrationRaw.toInt().toString()) }
     var wetCal by rememberSaveable { mutableStateOf(device.wetCalibrationRaw.toInt().toString()) }
+    var errorText by rememberSaveable { mutableStateOf<String?>(null) }
 
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -798,14 +865,14 @@ private fun EditEsp32Dialog(
             ) {
                 OutlinedTextField(
                     value = name,
-                    onValueChange = { name = it },
+                    onValueChange = { name = it; errorText = null },
                     label = { Text("Node Name") },
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth()
                 )
                 OutlinedTextField(
                     value = address,
-                    onValueChange = { address = it },
+                    onValueChange = { address = it; errorText = null },
                     label = { Text(if (device.resolvedConnectionType() == ConnectionType.WIFI) "HTTP Endpoint" else "BLE MAC Address") },
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth()
@@ -825,7 +892,7 @@ private fun EditEsp32Dialog(
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     OutlinedTextField(
                         value = dryCal,
-                        onValueChange = { dryCal = it },
+                        onValueChange = { dryCal = it; errorText = null },
                         label = { Text("ADC Dry (0-4095)") },
                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
                         singleLine = true,
@@ -833,25 +900,35 @@ private fun EditEsp32Dialog(
                     )
                     OutlinedTextField(
                         value = wetCal,
-                        onValueChange = { wetCal = it },
+                        onValueChange = { wetCal = it; errorText = null },
                         label = { Text("ADC Wet (0-4095)") },
                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
                         singleLine = true,
                         modifier = Modifier.weight(1f)
                     )
                 }
+                if (errorText != null) {
+                    Text(errorText!!, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
+                }
             }
         },
         confirmButton = {
             Button(
                 onClick = {
-                    if (name.isNotBlank() && address.isNotBlank()) {
-                        onSave(
+                    val dry = dryCal.toDoubleOrNull()
+                    val wet = wetCal.toDoubleOrNull()
+                    when {
+                        name.isBlank() -> errorText = "Node name cannot be blank."
+                        address.isBlank() -> errorText = "Address or endpoint cannot be blank."
+                        dry == null || dry !in 0.0..4095.0 -> errorText = "ADC Dry must be between 0 and 4095."
+                        wet == null || wet !in 0.0..4095.0 -> errorText = "ADC Wet must be between 0 and 4095."
+                        kotlin.math.abs(dry - wet) < 1.0 -> errorText = "ADC Dry and ADC Wet values must differ."
+                        else -> onSave(
                             name.trim(),
                             address.trim(),
                             selectedPlotId,
-                            (dryCal.toDoubleOrNull() ?: 3200.0).coerceIn(0.0, 4095.0),
-                            (wetCal.toDoubleOrNull() ?: 1350.0).coerceIn(0.0, 4095.0)
+                            dry,
+                            wet
                         )
                     }
                 }
@@ -967,6 +1044,61 @@ private fun Esp32FirmwareGuideDialog(
         },
         dismissButton = {
             TextButton(onClick = onDismiss) { Text("Close") }
+        }
+    )
+}
+
+@Composable
+private fun ProvisionWifiOverBleDialog(
+    onDismiss: () -> Unit,
+    onSend: (ssid: String, password: String) -> Unit
+) {
+    var ssid by rememberSaveable { mutableStateOf("") }
+    var password by rememberSaveable { mutableStateOf("") }
+    var errorText by rememberSaveable { mutableStateOf<String?>(null) }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Provision Wi-Fi over BLE") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Text(
+                    text = "Send your farm or home Wi-Fi credentials directly to the connected ESP32 node.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                OutlinedTextField(
+                    value = ssid,
+                    onValueChange = { ssid = it; errorText = null },
+                    label = { Text("Wi-Fi SSID *") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
+                )
+                OutlinedTextField(
+                    value = password,
+                    onValueChange = { password = it },
+                    label = { Text("Wi-Fi Password") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
+                )
+                if (errorText != null) {
+                    Text(errorText!!, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
+                }
+            }
+        },
+        confirmButton = {
+            Button(
+                onClick = {
+                    if (ssid.isBlank()) {
+                        errorText = "Enter Wi-Fi SSID."
+                    } else {
+                        onSend(ssid.trim(), password)
+                    }
+                }
+            ) { Text("Send to ESP32") }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) { Text("Cancel") }
         }
     )
 }

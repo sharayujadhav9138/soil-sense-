@@ -6,5 +6,10 @@
     @com.google.firebase.firestore.ServerTimestamp *;
 }
 -keep class com.example.data.model.** { *; }
+-keep class com.example.data.local.** { *; }
+-keepclassmembers class * extends androidx.work.ListenableWorker {
+    public <init>(android.content.Context, androidx.work.WorkerParameters);
+}
 -dontwarn okhttp3.**
 -dontwarn okio.**
+-dontwarn org.conscrypt.**

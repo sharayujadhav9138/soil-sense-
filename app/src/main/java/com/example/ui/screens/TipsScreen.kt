@@ -19,12 +19,15 @@ import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.AutoAwesome
+import androidx.compose.material.icons.rounded.CameraAlt
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.ErrorOutline
 import androidx.compose.material.icons.rounded.Lightbulb
 import androidx.compose.material.icons.rounded.Memory
 import androidx.compose.material.icons.rounded.WarningAmber
 import androidx.compose.material3.Button
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
@@ -38,6 +41,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import com.example.ai.AiAgronomyResponse
 import com.example.data.model.AgronomyAdvisor
 import com.example.data.model.AgronomyInsight
 import com.example.data.model.Esp32Device
@@ -46,6 +50,8 @@ import com.example.data.model.SensorReading
 import com.example.data.model.SoilPlot
 import com.example.hardware.BleHardwareState
 import com.example.hardware.BleLinkStatus
+import com.example.localization.AppLanguage
+import com.example.localization.LocalAppLanguage
 import com.example.localization.LocalAppStrings
 import com.example.ui.components.SoilSenseTopBar
 import com.example.ui.theme.LocalSoilTelemetryColors
@@ -57,12 +63,17 @@ fun TipsScreen(
     readings: List<SensorReading>,
     selectedPlotId: String?,
     bleState: BleHardwareState,
+    aiDosage: AiAgronomyResponse? = null,
+    isAiBusy: Boolean = false,
     onSelectPlot: (String?) -> Unit,
     onOpenDevices: () -> Unit,
-    onOpenLogReading: () -> Unit
+    onOpenLogReading: () -> Unit,
+    onOpenCropScan: () -> Unit = {},
+    onGenerateAiDosage: (SoilPlot, SensorReading, List<SensorReading>, AppLanguage) -> Unit = { _, _, _, _ -> }
 ) {
     val telemetry = LocalSoilTelemetryColors.current
     val strings = LocalAppStrings.current
+    val language = LocalAppLanguage.current
     val activePlot = plots.firstOrNull { it.id == selectedPlotId } ?: plots.firstOrNull()
     val latestReading = remember(readings, activePlot) {
         if (activePlot == null) null else readings.firstOrNull { it.plotId == activePlot.id }
@@ -205,6 +216,80 @@ fun TipsScreen(
 
                     items(insights) { insight ->
                         TipInsightCard(insight = insight)
+                    }
+
+                    // AI Soil Doctor & Leaf Photo Diagnosis Card
+                    item {
+                        Surface(
+                            shape = MaterialTheme.shapes.large,
+                            color = MaterialTheme.colorScheme.surfaceContainerLow,
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Column(
+                                modifier = Modifier.padding(16.dp),
+                                verticalArrangement = Arrangement.spacedBy(10.dp)
+                            ) {
+                                Text(
+                                    text = strings.aiSoilDoctorTitle,
+                                    style = MaterialTheme.typography.titleMedium,
+                                    fontWeight = FontWeight.Bold
+                                )
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                ) {
+                                    Button(
+                                        onClick = {
+                                            val plotReadings = readings.filter { it.plotId == activePlot.id }
+                                            onGenerateAiDosage(activePlot, latestReading, plotReadings, language)
+                                        },
+                                        enabled = !isAiBusy,
+                                        modifier = Modifier.weight(1f).height(48.dp)
+                                    ) {
+                                        if (isAiBusy) {
+                                            CircularProgressIndicator(
+                                                modifier = Modifier.size(18.dp),
+                                                color = MaterialTheme.colorScheme.onPrimary,
+                                                strokeWidth = 2.dp
+                                            )
+                                        } else {
+                                            Icon(Icons.Rounded.AutoAwesome, contentDescription = null, modifier = Modifier.size(18.dp))
+                                            Spacer(modifier = Modifier.width(6.dp))
+                                            Text(strings.askAiButton)
+                                        }
+                                    }
+                                    FilledTonalButton(
+                                        onClick = onOpenCropScan,
+                                        modifier = Modifier.weight(1f).height(48.dp)
+                                    ) {
+                                        Icon(Icons.Rounded.CameraAlt, contentDescription = null, modifier = Modifier.size(18.dp))
+                                        Spacer(modifier = Modifier.width(6.dp))
+                                        Text(strings.scanLeafButton)
+                                    }
+                                }
+
+                                aiDosage?.let { ai ->
+                                    Text(
+                                        text = "${ai.sourceLabel}: ${ai.summary}",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        fontWeight = FontWeight.SemiBold
+                                    )
+                                    if (ai.dosagePlan.isNotBlank()) {
+                                        Text(
+                                            text = ai.dosagePlan,
+                                            style = MaterialTheme.typography.bodySmall
+                                        )
+                                    }
+                                    if (ai.irrigationAdvice.isNotBlank()) {
+                                        Text(
+                                            text = ai.irrigationAdvice,
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                    }
+                                }
+                            }
+                        }
                     }
                 }
             }

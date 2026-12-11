@@ -1,12 +1,22 @@
 package com.example.viewmodel
 
+import android.content.Context
+import android.graphics.Bitmap
 import android.util.Log
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
-import com.example.data.SoilSenseRepository
+import com.example.ai.AiAgronomyResponse
+import com.example.ai.GeminiAgronomyService
+import com.example.background.BleMonitorService
+import com.example.background.WifiSensorSyncWorker
+import com.example.data.SoilSenseDataSource
 import com.example.data.model.ConnectionType
 import com.example.data.model.Esp32Device
+import com.example.data.model.FarmActivityLog
+import com.example.data.model.FarmActivityType
 import com.example.data.model.FarmScale
+import com.example.data.model.FarmShareMember
+import com.example.data.model.FarmShareRole
 import com.example.data.model.ParsedTelemetry
 import com.example.data.model.ReadingSource
 import com.example.data.model.SensorReading
@@ -15,8 +25,14 @@ import com.example.data.model.SoilType
 import com.example.data.model.TempUnit
 import com.example.data.model.UserProfile
 import com.example.hardware.BleHardwareState
+import com.example.hardware.CalibrationStore
 import com.example.hardware.Esp32BleManager
 import com.example.hardware.Esp32WifiClient
+import com.example.localization.AppLanguage
+import com.example.localization.LanguagePreferences
+import com.example.notifications.SoilAlertNotifier
+import com.example.weather.OpenMeteoWeatherClient
+import com.example.weather.WeatherForecastSummary
 import com.google.firebase.firestore.FirebaseFirestoreException
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -27,6 +43,7 @@ import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
+import java.util.Locale
 
 sealed interface UiState<out T> {
     data object Loading : UiState<Nothing>
@@ -35,12 +52,15 @@ sealed interface UiState<out T> {
 }
 
 class SoilSenseViewModel(
-    private val repository: SoilSenseRepository,
+    private val repository: SoilSenseDataSource,
     private val bleManager: Esp32BleManager,
     private val wifiClient: Esp32WifiClient,
     val currentUserId: String,
     val initialEmail: String,
-    val initialDisplayName: String
+    val initialDisplayName: String,
+    private val appContext: Context? = null,
+    private val aiService: GeminiAgronomyService = GeminiAgronomyService(),
+    private val weatherClient: OpenMeteoWeatherClient = OpenMeteoWeatherClient()
 ) : ViewModel() {
 
     val profileState: StateFlow<UiState<UserProfile?>> = repository.observeUserProfile(currentUserId)
@@ -90,9 +110,42 @@ class SoilSenseViewModel(
     private val _feedbackMessage = MutableStateFlow<String?>(null)
     val feedbackMessage: StateFlow<String?> = _feedbackMessage.asStateFlow()
 
+    val activitiesState: StateFlow<List<FarmActivityLog>> = repository.observeActivities(currentUserId)
+        .catch { emit(emptyList()) }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS), emptyList())
+
+    val shareMembersState: StateFlow<List<FarmShareMember>> = repository.observeShareMembers(currentUserId)
+        .catch { emit(emptyList()) }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS), emptyList())
+
+    val pendingSyncCount: StateFlow<Int> = repository.observePendingSyncCount(currentUserId)
+        .catch { emit(0) }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS), 0)
+
+    private val _weatherState = MutableStateFlow<WeatherForecastSummary?>(null)
+    val weatherState: StateFlow<WeatherForecastSummary?> = _weatherState.asStateFlow()
+
+    private val _aiDosageState = MutableStateFlow<AiAgronomyResponse?>(null)
+    val aiDosageState: StateFlow<AiAgronomyResponse?> = _aiDosageState.asStateFlow()
+
+    private val _aiPhotoState = MutableStateFlow<AiAgronomyResponse?>(null)
+    val aiPhotoState: StateFlow<AiAgronomyResponse?> = _aiPhotoState.asStateFlow()
+
+    private val _isAiBusy = MutableStateFlow(false)
+    val isAiBusy: StateFlow<Boolean> = _isAiBusy.asStateFlow()
+
     init {
         bleManager.setTelemetryListener { address, telemetry ->
             handleLiveBleTelemetry(address, telemetry)
+        }
+        viewModelScope.launch {
+            devicesState.collect { state ->
+                val list = (state as? UiState.Success)?.data ?: return@collect
+                val bleCalibrations = list
+                    .filter { it.resolvedConnectionType() == ConnectionType.BLE && it.address.isNotBlank() }
+                    .associate { it.address to (it.dryCalibrationRaw to it.wetCalibrationRaw) }
+                bleManager.updateDeviceCalibrations(bleCalibrations)
+            }
         }
     }
 
@@ -268,6 +321,22 @@ class SoilSenseViewModel(
                 note = note
             )
             _isBusy.value = false
+            if (result.isSuccess) {
+                triggerAlertIfNeeded(
+                    plotId = plotId,
+                    reading = SensorReading(
+                        plotId = plotId,
+                        source = ReadingSource.MANUAL.name,
+                        moisturePercent = moisturePercent,
+                        temperatureC = temperatureC,
+                        ph = ph,
+                        nitrogenPpm = nitrogenPpm,
+                        phosphorusPpm = phosphorusPpm,
+                        potassiumPpm = potassiumPpm,
+                        note = note
+                    )
+                )
+            }
             _feedbackMessage.value = if (result.isSuccess) {
                 "Soil reading logged to cloud."
             } else {
@@ -304,6 +373,171 @@ class SoilSenseViewModel(
 
     fun disconnectBleDevice() {
         bleManager.disconnect()
+        appContext?.let { BleMonitorService.stop(it) }
+    }
+
+    fun startBleBackgroundService(deviceName: String) {
+        appContext?.let { BleMonitorService.start(it, deviceName) }
+    }
+
+    fun provisionWifiOverBle(ssid: String, password: String) {
+        if (ssid.isBlank()) {
+            _feedbackMessage.value = "Enter a Wi-Fi network name (SSID)."
+            return
+        }
+        val sent = bleManager.sendWifiCredentials(ssid, password)
+        _feedbackMessage.value = if (sent) {
+            "Wi-Fi credentials sent to ESP32 over BLE."
+        } else {
+            "Connect to your ESP32 over BLE first."
+        }
+    }
+
+    fun togglePlotIrrigation(
+        plot: SoilPlot,
+        pumpOn: Boolean,
+        autoIrrigation: Boolean,
+        assignedDevice: Esp32Device?
+    ) {
+        viewModelScope.launch {
+            repository.updatePlotIrrigation(currentUserId, plot.id, pumpOn, autoIrrigation)
+            var hardwareNotified = false
+            if (assignedDevice != null) {
+                if (assignedDevice.resolvedConnectionType() == ConnectionType.WIFI) {
+                    val res = wifiClient.sendPumpCommand(
+                        rawEndpoint = assignedDevice.address,
+                        pumpOn = pumpOn,
+                        autoMode = autoIrrigation,
+                        minMoisture = plot.moistureMin,
+                        maxMoisture = plot.moistureMax,
+                        dryCalibrationRaw = assignedDevice.dryCalibrationRaw,
+                        wetCalibrationRaw = assignedDevice.wetCalibrationRaw
+                    )
+                    hardwareNotified = res.isSuccess
+                } else if (bleState.value.connectedAddress.equals(assignedDevice.address, ignoreCase = true)) {
+                    hardwareNotified = bleManager.sendPumpCommand(pumpOn, autoIrrigation, plot.moistureMin, plot.moistureMax)
+                }
+            }
+            _feedbackMessage.value = when {
+                hardwareNotified -> if (pumpOn) "Pump relay turned ON on ESP32." else "Pump relay turned OFF on ESP32."
+                assignedDevice == null -> "Saved irrigation schedule locally (link an ESP32 to control relay)."
+                else -> "Saved irrigation state locally (ESP32 unreachable right now)."
+            }
+        }
+    }
+
+    fun setBackgroundWifiSyncEnabled(enabled: Boolean) {
+        val ctx = appContext ?: return
+        LanguagePreferences.saveBackgroundWifiSyncEnabled(ctx, enabled)
+        if (enabled) {
+            WifiSensorSyncWorker.schedule(ctx)
+            _feedbackMessage.value = "Background Wi-Fi ESP32 sync enabled (every 15 min)."
+        } else {
+            WifiSensorSyncWorker.cancel(ctx)
+            _feedbackMessage.value = "Background Wi-Fi ESP32 sync paused."
+        }
+    }
+
+    fun refreshWeather(locationQuery: String) {
+        viewModelScope.launch {
+            val result = weatherClient.fetchForLocation(locationQuery)
+            result.onSuccess { summary ->
+                _weatherState.value = summary
+            }.onFailure { err ->
+                _feedbackMessage.value = err.localizedMessage ?: "Unable to fetch weather."
+            }
+        }
+    }
+
+    fun refreshWeatherByCoordinates(latitude: Double, longitude: Double) {
+        viewModelScope.launch {
+            val result = weatherClient.fetchByCoordinates(latitude, longitude, "Farm GPS")
+            result.onSuccess { summary ->
+                _weatherState.value = summary
+            }.onFailure { err ->
+                _feedbackMessage.value = err.localizedMessage ?: "Unable to fetch weather."
+            }
+        }
+    }
+
+    fun generateAiDosagePlan(
+        plot: SoilPlot,
+        latest: SensorReading,
+        recentReadings: List<SensorReading>,
+        language: AppLanguage
+    ) {
+        val ctx = appContext ?: return
+        viewModelScope.launch {
+            _isAiBusy.value = true
+            val response = aiService.generateSoilDosagePlan(ctx, plot, latest, recentReadings, language)
+            _aiDosageState.value = response
+            _isAiBusy.value = false
+        }
+    }
+
+    fun diagnoseCropPhoto(
+        bitmap: Bitmap,
+        plot: SoilPlot?,
+        latest: SensorReading?,
+        symptomNote: String,
+        language: AppLanguage
+    ) {
+        val ctx = appContext ?: return
+        viewModelScope.launch {
+            _isAiBusy.value = true
+            val response = aiService.diagnoseCropOrSoilImage(ctx, bitmap, plot, latest, symptomNote, language)
+            _aiPhotoState.value = response
+            _isAiBusy.value = false
+        }
+    }
+
+    fun clearPhotoDiagnosis() {
+        _aiPhotoState.value = null
+    }
+
+    fun logFarmActivity(
+        plotId: String,
+        type: FarmActivityType,
+        title: String,
+        quantityLabel: String,
+        durationMinutes: Int,
+        costInr: Double,
+        notes: String?
+    ) {
+        viewModelScope.launch {
+            val res = repository.addActivity(currentUserId, plotId, type, title, quantityLabel, durationMinutes, costInr, notes)
+            _feedbackMessage.value = if (res.isSuccess) "Farm activity logged." else res.exceptionOrNull()?.localizedMessage ?: "Failed to log activity."
+        }
+    }
+
+    fun deleteFarmActivity(logId: String) {
+        viewModelScope.launch {
+            repository.deleteActivity(currentUserId, logId)
+        }
+    }
+
+    fun inviteFarmMember(email: String, name: String, role: FarmShareRole) {
+        viewModelScope.launch {
+            val res = repository.addShareMember(currentUserId, email, name, role)
+            _feedbackMessage.value = if (res.isSuccess) {
+                "Invited ${res.getOrNull()?.memberName} (${res.getOrNull()?.inviteCode})."
+            } else {
+                res.exceptionOrNull()?.localizedMessage ?: "Could not add collaborator."
+            }
+        }
+    }
+
+    fun removeFarmMember(memberId: String) {
+        viewModelScope.launch {
+            repository.deleteShareMember(currentUserId, memberId)
+        }
+    }
+
+    fun flushPendingCloudSync() {
+        viewModelScope.launch {
+            val synced = repository.flushPendingSync(currentUserId)
+            _feedbackMessage.value = if (synced > 0) "Synced $synced offline record(s) to cloud." else "All records are up to date."
+        }
     }
 
     fun registerEsp32Device(
@@ -349,11 +583,16 @@ class SoilSenseViewModel(
     ) {
         viewModelScope.launch {
             _isBusy.value = true
+            val finalAddress = if (device.resolvedConnectionType() == ConnectionType.WIFI) {
+                wifiClient.normalizeUrl(address) ?: address.trim()
+            } else {
+                address.trim()
+            }
             val result = repository.updateDevice(
                 userId = currentUserId,
                 deviceId = device.id,
                 name = name,
-                address = address,
+                address = finalAddress,
                 assignedPlotId = assignedPlotId,
                 batteryPercent = device.batteryPercent,
                 firmwareVersion = device.firmwareVersion,
@@ -388,7 +627,11 @@ class SoilSenseViewModel(
                 return@launch
             }
             _isBusy.value = true
-            val telemetryResult = wifiClient.fetchTelemetry(device.address)
+            val telemetryResult = wifiClient.fetchTelemetry(
+                rawEndpoint = device.address,
+                dryCalibrationRaw = device.dryCalibrationRaw,
+                wetCalibrationRaw = device.wetCalibrationRaw
+            )
             telemetryResult.onSuccess { telemetry ->
                 saveTelemetryToCloud(
                     plotId = targetPlotId,
@@ -427,13 +670,15 @@ class SoilSenseViewModel(
         source: ReadingSource,
         telemetry: ParsedTelemetry
     ) {
+        val phOffset = appContext?.let { CalibrationStore.getPhOffset(it, device?.id) } ?: 0.0
+        val calibratedPh = (telemetry.ph + phOffset).coerceIn(0.0, 14.0)
         val addResult = repository.addReading(
             userId = currentUserId,
             plotId = plotId,
             source = source,
             moisturePercent = telemetry.moisturePercent,
             temperatureC = telemetry.temperatureC,
-            ph = telemetry.ph,
+            ph = calibratedPh,
             nitrogenPpm = telemetry.nitrogenPpm,
             phosphorusPpm = telemetry.phosphorusPpm,
             potassiumPpm = telemetry.potassiumPpm,
@@ -441,6 +686,23 @@ class SoilSenseViewModel(
             batteryPercent = telemetry.batteryPercent,
             note = "Synced via ${source.label}"
         )
+        if (addResult.isSuccess) {
+            triggerAlertIfNeeded(
+                plotId = plotId,
+                reading = SensorReading(
+                    plotId = plotId,
+                    deviceId = device?.id,
+                    source = source.name,
+                    moisturePercent = telemetry.moisturePercent,
+                    temperatureC = telemetry.temperatureC,
+                    ph = calibratedPh,
+                    nitrogenPpm = telemetry.nitrogenPpm,
+                    phosphorusPpm = telemetry.phosphorusPpm,
+                    potassiumPpm = telemetry.potassiumPpm,
+                    batteryPercent = telemetry.batteryPercent
+                )
+            )
+        }
         if (device != null && (telemetry.batteryPercent != null || telemetry.firmwareVersion != null)) {
             repository.updateDevice(
                 userId = currentUserId,
@@ -455,10 +717,16 @@ class SoilSenseViewModel(
             )
         }
         _feedbackMessage.value = if (addResult.isSuccess) {
-            "Synced ${String.format("%.1f", telemetry.moisturePercent)}% moisture from ${source.label}."
+            "Synced ${String.format(Locale.US, "%.1f", telemetry.moisturePercent)}% moisture from ${source.label}."
         } else {
             addResult.exceptionOrNull()?.localizedMessage ?: "Failed to save ESP32 reading."
         }
+    }
+
+    private fun triggerAlertIfNeeded(plotId: String, reading: SensorReading) {
+        val ctx = appContext ?: return
+        val plot = (plotsState.value as? UiState.Success)?.data?.firstOrNull { it.id == plotId } ?: return
+        SoilAlertNotifier.notifyIfOutOfRange(ctx, plot, reading)
     }
 
     private fun firstPlotId(): String? =
@@ -480,6 +748,7 @@ class SoilSenseViewModel(
     fun cleanupHardware() {
         bleManager.stopScan()
         bleManager.disconnect()
+        appContext?.let { BleMonitorService.stop(it) }
     }
 
     override fun onCleared() {

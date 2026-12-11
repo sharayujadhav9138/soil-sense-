@@ -22,20 +22,25 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowForward
 import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.CloudQueue
 import androidx.compose.material.icons.rounded.DeviceThermostat
 import androidx.compose.material.icons.rounded.Eco
 import androidx.compose.material.icons.rounded.Memory
+import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Science
 import androidx.compose.material.icons.rounded.Sensors
 import androidx.compose.material.icons.rounded.Sync
 import androidx.compose.material.icons.rounded.WaterDrop
+import androidx.compose.material.icons.rounded.WbSunny
 import androidx.compose.material3.Button
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -67,6 +72,7 @@ import com.example.ui.components.SoilSenseTopBar
 import com.example.ui.components.StatusBadgePill
 import com.example.ui.theme.JetBrainsMonoFontFamily
 import com.example.ui.theme.LocalSoilTelemetryColors
+import com.example.weather.WeatherForecastSummary
 import java.util.Locale
 import java.util.concurrent.TimeUnit
 
@@ -79,13 +85,18 @@ fun DashboardScreen(
     selectedPlotId: String?,
     bleState: BleHardwareState,
     isBusy: Boolean,
+    weatherSummary: WeatherForecastSummary? = null,
+    pendingSyncCount: Int = 0,
     onSelectPlot: (String?) -> Unit,
     onOpenParameters: () -> Unit,
     onOpenTipsTab: () -> Unit,
     onOpenPlots: () -> Unit,
     onOpenDevices: () -> Unit,
     onOpenLogReading: () -> Unit,
-    onSyncWifiDevice: (Esp32Device, String?) -> Unit
+    onSyncWifiDevice: (Esp32Device, String?) -> Unit,
+    onToggleIrrigation: (SoilPlot, Boolean, Boolean, Esp32Device?) -> Unit = { _, _, _, _ -> },
+    onRefreshWeather: (String) -> Unit = {},
+    onFlushSync: () -> Unit = {}
 ) {
     val telemetry = LocalSoilTelemetryColors.current
     val strings = LocalAppStrings.current
@@ -98,7 +109,7 @@ fun DashboardScreen(
     val assignedDevice = remember(devices, activePlot) {
         if (activePlot == null) null
         else devices.firstOrNull { it.assignedPlotId == activePlot.id || it.id == activePlot.linkedDeviceId }
-            ?: devices.firstOrNull()
+            ?: devices.firstOrNull { it.assignedPlotId.isNullOrBlank() }
     }
     val esp32Connected = bleState.status == BleLinkStatus.CONNECTED
     val firstName = profile.fullName.trim().substringBefore(" ").ifBlank { "Grower" }
@@ -327,7 +338,7 @@ fun DashboardScreen(
                         }
                         val phStatus = AgronomyAdvisor.phStatus(latestReading.ph, activePlot, strings)
                         val humidityStatus = AgronomyAdvisor.humidityStatus(latestReading.moisturePercent, activePlot, strings)
-                        val tempStatus = AgronomyAdvisor.tempStatus(latestReading.temperatureC, strings)
+                        val tempStatus = AgronomyAdvisor.tempStatus(latestReading.temperatureC, strings, activePlot)
                         val allTips = AgronomyAdvisor.evaluate(activePlot, latestReading, strings)
                         val topTip = allTips.firstOrNull { it.severity != InsightSeverity.OPTIMAL } ?: allTips.first()
 
@@ -569,6 +580,141 @@ fun DashboardScreen(
                                     text = "$updatedLabel • ${latestReading.resolvedSource().label}",
                                     style = MaterialTheme.typography.labelSmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                        }
+                    }
+
+                    // Smart Irrigation & Pump Relay Card
+                    item {
+                        Surface(
+                            shape = MaterialTheme.shapes.large,
+                            color = MaterialTheme.colorScheme.surface,
+                            tonalElevation = 2.dp,
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Column(
+                                modifier = Modifier.padding(16.dp),
+                                verticalArrangement = Arrangement.spacedBy(10.dp)
+                            ) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(
+                                            text = strings.irrigationControlTitle,
+                                            style = MaterialTheme.typography.titleMedium,
+                                            fontWeight = FontWeight.SemiBold
+                                        )
+                                        Text(
+                                            text = if (activePlot.pumpOn) strings.pumpOnLabel else strings.pumpOffLabel,
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = if (activePlot.pumpOn) telemetry.optimal else MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                    }
+                                    Switch(
+                                        checked = activePlot.pumpOn,
+                                        onCheckedChange = { on ->
+                                            onToggleIrrigation(activePlot, on, activePlot.autoIrrigation, assignedDevice)
+                                        }
+                                    )
+                                }
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Text(
+                                        text = "${strings.autoIrrigationLabel} (<${activePlot.moistureMin.toInt()}%)",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                    Switch(
+                                        checked = activePlot.autoIrrigation,
+                                        onCheckedChange = { auto ->
+                                            onToggleIrrigation(activePlot, activePlot.pumpOn, auto, assignedDevice)
+                                        }
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+
+                // Weather & Rain Skip Card
+                item {
+                    Surface(
+                        shape = MaterialTheme.shapes.large,
+                        color = if (weatherSummary?.shouldSkipIrrigation == true) {
+                            MaterialTheme.colorScheme.secondaryContainer
+                        } else {
+                            MaterialTheme.colorScheme.surfaceContainerLow
+                        },
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(14.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Row(
+                                modifier = Modifier.weight(1f),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.WbSunny,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.primary
+                                )
+                                Column {
+                                    Text(
+                                        text = strings.weatherRainSkipTitle,
+                                        style = MaterialTheme.typography.titleSmall,
+                                        fontWeight = FontWeight.SemiBold
+                                    )
+                                    Text(
+                                        text = weatherSummary?.let {
+                                            "${it.locationLabel} (${tempUnit.format(it.currentTempC)}) • ${it.advisoryText}"
+                                        } ?: if (profile.location.isNotBlank()) {
+                                            "Tap refresh for rain-skip forecast (${profile.location})"
+                                        } else {
+                                            "Set your farm location in Profile for local rain-skip alerts."
+                                        },
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
+                            }
+                            if (profile.location.isNotBlank()) {
+                                IconButton(onClick = { onRefreshWeather(profile.location) }) {
+                                    Icon(Icons.Rounded.Refresh, contentDescription = "Refresh weather")
+                                }
+                            }
+                        }
+                    }
+                }
+
+                if (pendingSyncCount > 0) {
+                    item {
+                        Surface(
+                            shape = MaterialTheme.shapes.medium,
+                            color = MaterialTheme.colorScheme.tertiaryContainer,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clickable(onClick = onFlushSync)
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(12.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Icon(Icons.Rounded.CloudQueue, contentDescription = null)
+                                Text(
+                                    text = "${strings.pendingSyncLabel(pendingSyncCount)} • Tap to sync",
+                                    style = MaterialTheme.typography.labelMedium
                                 )
                             }
                         }

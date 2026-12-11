@@ -22,12 +22,15 @@ import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.Eco
 import androidx.compose.material.icons.rounded.History
+import androidx.compose.material.icons.rounded.PictureAsPdf
+import androidx.compose.material.icons.rounded.TableView
 import androidx.compose.material3.Button
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -38,6 +41,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -46,6 +50,7 @@ import com.example.data.model.Esp32Device
 import com.example.data.model.SensorReading
 import com.example.data.model.SoilPlot
 import com.example.data.model.TempUnit
+import com.example.export.SoilReportExporter
 import com.example.hardware.BleHardwareState
 import com.example.hardware.BleLinkStatus
 import com.example.localization.LocalAppStrings
@@ -55,6 +60,14 @@ import com.example.ui.components.TrendMetric
 import com.example.ui.theme.JetBrainsMonoFontFamily
 import java.text.SimpleDateFormat
 import java.util.Locale
+import java.util.concurrent.TimeUnit
+
+private enum class HistoryRange(val label: String, val days: Long?) {
+    DAYS_7("7D", 7L),
+    DAYS_30("30D", 30L),
+    DAYS_90("90D", 90L),
+    ALL("All", null)
+}
 
 @Composable
 fun HistoryScreen(
@@ -64,15 +77,22 @@ fun HistoryScreen(
     selectedPlotId: String?,
     bleState: BleHardwareState,
     tempUnit: TempUnit,
+    farmName: String = "",
     onSelectPlot: (String?) -> Unit,
     onOpenPlots: () -> Unit,
     onOpenDevices: () -> Unit,
     onOpenLogReading: () -> Unit,
-    onDeleteReading: (String) -> Unit
+    onDeleteReading: (String) -> Unit,
+    onShowMessage: (String) -> Unit = {}
 ) {
+    val context = LocalContext.current
+    var selectedRange by rememberSaveable { mutableStateOf(HistoryRange.ALL) }
     val activePlot = plots.firstOrNull { it.id == selectedPlotId } ?: plots.firstOrNull()
-    val filteredReadings = remember(readings, activePlot) {
-        if (activePlot == null) readings else readings.filter { it.plotId == activePlot.id }
+    val filteredReadings = remember(readings, activePlot, selectedRange) {
+        val byPlot = if (activePlot == null) readings else readings.filter { it.plotId == activePlot.id }
+        val days = selectedRange.days ?: return@remember byPlot
+        val cutoff = System.currentTimeMillis() - TimeUnit.DAYS.toMillis(days)
+        byPlot.filter { (it.createdAt?.toDate()?.time ?: System.currentTimeMillis()) >= cutoff }
     }
     var selectedMetric by rememberSaveable { mutableStateOf(TrendMetric.MOISTURE) }
 
@@ -143,6 +163,16 @@ fun HistoryScreen(
                                 Icon(Icons.Rounded.Eco, contentDescription = null, modifier = Modifier.size(18.dp))
                                 Spacer(modifier = Modifier.width(6.dp))
                                 Text(strings.managePlots(plots.size))
+                            }
+                        }
+
+                        LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            items(HistoryRange.entries) { range ->
+                                FilterChip(
+                                    selected = selectedRange == range,
+                                    onClick = { selectedRange = range },
+                                    label = { Text(range.label) }
+                                )
                             }
                         }
                     }
@@ -263,6 +293,52 @@ fun HistoryScreen(
                                         value = tempUnit.format(avgTemp),
                                         modifier = Modifier.weight(1f)
                                     )
+                                }
+                            }
+                        }
+                    }
+
+                    // Export CSV & Share PDF Soil Health Card
+                    item {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            OutlinedButton(
+                                onClick = {
+                                    SoilReportExporter.exportCsv(context, activePlot, filteredReadings)
+                                        .onSuccess { uri ->
+                                            SoilReportExporter.shareFile(context, uri, "text/csv", strings.exportCsvLabel)
+                                        }
+                                        .onFailure { onShowMessage(it.localizedMessage ?: "CSV export failed.") }
+                                },
+                                modifier = Modifier.weight(1f).height(46.dp)
+                            ) {
+                                Icon(Icons.Rounded.TableView, contentDescription = null, modifier = Modifier.size(18.dp))
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Text(strings.exportCsvLabel)
+                            }
+                            if (activePlot != null) {
+                                OutlinedButton(
+                                    onClick = {
+                                        SoilReportExporter.exportSoilHealthPdf(
+                                            context = context,
+                                            farmName = farmName,
+                                            plot = activePlot,
+                                            readings = filteredReadings,
+                                            tempUnit = tempUnit,
+                                            strings = strings
+                                        ).onSuccess { uri ->
+                                            SoilReportExporter.shareFile(context, uri, "application/pdf", strings.exportPdfLabel)
+                                        }.onFailure {
+                                            onShowMessage(it.localizedMessage ?: "PDF export failed.")
+                                        }
+                                    },
+                                    modifier = Modifier.weight(1f).height(46.dp)
+                                ) {
+                                    Icon(Icons.Rounded.PictureAsPdf, contentDescription = null, modifier = Modifier.size(18.dp))
+                                    Spacer(modifier = Modifier.width(6.dp))
+                                    Text(strings.exportPdfLabel)
                                 }
                             }
                         }

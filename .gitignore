@@ -16,4 +16,9 @@
 local.properties
 .env
 debug.keystore
+*.jks
 *-debug.log
+hs_err_pid*.log
+replay_pid*.log
+.idea/
+.vscode/

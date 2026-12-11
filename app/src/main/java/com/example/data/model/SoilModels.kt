@@ -42,8 +42,14 @@ enum class TempUnit(val symbol: String, val label: String) {
 
     fun format(tempC: Double): String {
         val value = if (this == FAHRENHEIT) tempC * 9.0 / 5.0 + 32.0 else tempC
-        return String.format("%.1f%s", value, symbol)
+        return String.format(Locale.US, "%.1f%s", value, symbol)
     }
+
+    fun toDisplayValue(tempC: Double): Double =
+        if (this == FAHRENHEIT) tempC * 9.0 / 5.0 + 32.0 else tempC
+
+    fun toCelsius(displayValue: Double): Double =
+        if (this == FAHRENHEIT) (displayValue - 32.0) * 5.0 / 9.0 else displayValue
 
     companion object {
         fun fromRaw(raw: String?): TempUnit =
@@ -69,6 +75,29 @@ enum class ReadingSource(val label: String) {
     companion object {
         fun fromRaw(raw: String?): ReadingSource =
             entries.firstOrNull { it.name == raw } ?: MANUAL
+    }
+}
+
+enum class FarmActivityType(val label: String) {
+    WATERING("Irrigation"),
+    FERTILIZER("Fertilizer"),
+    COMPOST("Compost / Organic"),
+    PESTICIDE("Crop Protection"),
+    HARVEST("Harvest");
+
+    companion object {
+        fun fromRaw(raw: String?): FarmActivityType =
+            entries.firstOrNull { it.name == raw } ?: WATERING
+    }
+}
+
+enum class FarmShareRole(val label: String) {
+    VIEWER("View Only"),
+    MANAGER("Co-Manager");
+
+    companion object {
+        fun fromRaw(raw: String?): FarmShareRole =
+            entries.firstOrNull { it.name == raw } ?: VIEWER
     }
 }
 
@@ -108,10 +137,43 @@ data class SoilPlot(
     val phMax: Double = 7.2,
     val linkedDeviceId: String? = null,
     val notes: String? = null,
+    val pumpOn: Boolean = false,
+    val autoIrrigation: Boolean = false,
     @ServerTimestamp val createdAt: Timestamp? = null,
     @ServerTimestamp val updatedAt: Timestamp? = null
 ) {
     fun resolvedSoilType(): SoilType = SoilType.fromRaw(soilType)
+}
+
+@Keep
+@IgnoreExtraProperties
+data class FarmActivityLog(
+    @DocumentId val id: String = "",
+    val userId: String = "",
+    val plotId: String = "",
+    val activityType: String = FarmActivityType.WATERING.name,
+    val title: String = "",
+    val quantityLabel: String = "",
+    val durationMinutes: Int = 0,
+    val costInr: Double = 0.0,
+    val notes: String? = null,
+    @ServerTimestamp val createdAt: Timestamp? = null
+) {
+    fun resolvedType(): FarmActivityType = FarmActivityType.fromRaw(activityType)
+}
+
+@Keep
+@IgnoreExtraProperties
+data class FarmShareMember(
+    @DocumentId val id: String = "",
+    val ownerUserId: String = "",
+    val memberEmail: String = "",
+    val memberName: String = "",
+    val role: String = FarmShareRole.VIEWER.name,
+    val inviteCode: String = "",
+    @ServerTimestamp val createdAt: Timestamp? = null
+) {
+    fun resolvedRole(): FarmShareRole = FarmShareRole.fromRaw(role)
 }
 
 @Keep
@@ -163,7 +225,9 @@ data class ParsedTelemetry(
     val phosphorusPpm: Double = 0.0,
     val potassiumPpm: Double = 0.0,
     val batteryPercent: Double? = null,
-    val firmwareVersion: String? = null
+    val firmwareVersion: String? = null,
+    val pumpOn: Boolean? = null,
+    val autoPump: Boolean? = null
 )
 
 object Esp32TelemetryParser {
@@ -174,23 +238,48 @@ object Esp32TelemetryParser {
      * or compact CSV format:
      * humidity,temp,ph[,n,p,k,battery]
      */
-    fun parse(rawPayload: String): ParsedTelemetry? {
+    fun parse(rawPayload: String): ParsedTelemetry? = parse(rawPayload, null, null)
+
+    fun parse(
+        rawPayload: String,
+        dryCalibrationRaw: Double?,
+        wetCalibrationRaw: Double?
+    ): ParsedTelemetry? {
         val trimmed = rawPayload.trim()
         if (trimmed.isEmpty()) return null
         return if (trimmed.startsWith("{")) {
-            parseJson(trimmed)
+            parseJson(trimmed, dryCalibrationRaw, wetCalibrationRaw)
         } else {
             parseCsv(trimmed)
         }
     }
 
-    private fun parseJson(jsonText: String): ParsedTelemetry? {
+    private fun parseJson(
+        jsonText: String,
+        dryCalibrationRaw: Double?,
+        wetCalibrationRaw: Double?
+    ): ParsedTelemetry? {
         return try {
             val obj = JSONObject(jsonText)
-            val humidity = obj.optDouble(
+            val directHumidity = obj.optDouble(
                 "humidity",
                 obj.optDouble("humidityPercent", obj.optDouble("moisture", obj.optDouble("moisturePercent", Double.NaN)))
             )
+            val rawAdc = obj.optDouble(
+                "moistureRaw",
+                obj.optDouble("humidityRaw", obj.optDouble("adc", obj.optDouble("rawMoisture", Double.NaN)))
+            )
+            val humidity = when {
+                !directHumidity.isNaN() -> directHumidity
+                !rawAdc.isNaN() -> {
+                    val dry = dryCalibrationRaw ?: 3200.0
+                    val wet = wetCalibrationRaw ?: 1350.0
+                    val span = dry - wet
+                    if (kotlin.math.abs(span) < 1.0) Double.NaN
+                    else ((dry - rawAdc) / span) * 100.0
+                }
+                else -> Double.NaN
+            }
             val temp = obj.optDouble("temp", obj.optDouble("temperatureC", obj.optDouble("temperature", Double.NaN)))
             val ph = obj.optDouble("ph", Double.NaN)
             if (humidity.isNaN() || temp.isNaN() || ph.isNaN()) return null
@@ -204,6 +293,16 @@ object Esp32TelemetryParser {
                 else -> null
             }
             val fw = obj.optString("fw", obj.optString("firmwareVersion", "")).takeIf { it.isNotBlank() }
+            val pumpOn = when {
+                obj.has("pumpOn") -> obj.optBoolean("pumpOn")
+                obj.has("pump") -> obj.optBoolean("pump")
+                else -> null
+            }
+            val autoPump = when {
+                obj.has("autoPump") -> obj.optBoolean("autoPump")
+                obj.has("auto") -> obj.optBoolean("auto")
+                else -> null
+            }
 
             ParsedTelemetry(
                 moisturePercent = humidity.coerceIn(0.0, 100.0),
@@ -213,7 +312,9 @@ object Esp32TelemetryParser {
                 phosphorusPpm = p.coerceIn(0.0, 2000.0),
                 potassiumPpm = k.coerceIn(0.0, 2000.0),
                 batteryPercent = battery?.coerceIn(0.0, 100.0),
-                firmwareVersion = fw?.take(40)
+                firmwareVersion = fw?.take(40),
+                pumpOn = pumpOn,
+                autoPump = autoPump
             )
         } catch (_: Exception) {
             null
@@ -271,28 +372,42 @@ object AgronomyAdvisor {
         else -> MetricStatus(strings.statusGood, InsightSeverity.OPTIMAL)
     }
 
-    fun tempStatus(tempC: Double, strings: AppStrings = EnglishStrings): MetricStatus = when {
-        tempC < 10.0 -> MetricStatus(strings.statusCold, InsightSeverity.WARNING)
-        tempC > 34.0 -> MetricStatus(strings.statusWarm, InsightSeverity.WARNING)
-        else -> MetricStatus(strings.statusOptimal, InsightSeverity.OPTIMAL)
+    fun tempStatus(tempC: Double, strings: AppStrings = EnglishStrings, plot: SoilPlot? = null): MetricStatus {
+        val preset = plot?.let { CropPresets.findForCrop(it.cropType) }
+        val minT = preset?.tempMinC ?: 10.0
+        val maxT = preset?.tempMaxC ?: 34.0
+        return when {
+            tempC < minT -> MetricStatus(strings.statusCold, InsightSeverity.WARNING)
+            tempC > maxT -> MetricStatus(strings.statusWarm, InsightSeverity.WARNING)
+            else -> MetricStatus(strings.statusOptimal, InsightSeverity.OPTIMAL)
+        }
     }
 
-    fun nitrogenStatus(nPpm: Double, strings: AppStrings = EnglishStrings): MetricStatus = when {
-        nPpm <= 0.0 -> MetricStatus(strings.statusNotSet, InsightSeverity.OPTIMAL)
-        nPpm < 250.0 -> MetricStatus(strings.statusLow, InsightSeverity.WARNING)
-        else -> MetricStatus(strings.statusGood, InsightSeverity.OPTIMAL)
+    fun nitrogenStatus(nPpm: Double, strings: AppStrings = EnglishStrings, plot: SoilPlot? = null): MetricStatus {
+        val target = plot?.let { CropPresets.findForCrop(it.cropType)?.nitrogenTargetPpm } ?: 250.0
+        return when {
+            nPpm <= 0.0 -> MetricStatus(strings.statusNotSet, InsightSeverity.OPTIMAL)
+            nPpm < target -> MetricStatus(strings.statusLow, InsightSeverity.WARNING)
+            else -> MetricStatus(strings.statusGood, InsightSeverity.OPTIMAL)
+        }
     }
 
-    fun phosphorusStatus(pPpm: Double, strings: AppStrings = EnglishStrings): MetricStatus = when {
-        pPpm <= 0.0 -> MetricStatus(strings.statusNotSet, InsightSeverity.OPTIMAL)
-        pPpm < 15.0 -> MetricStatus(strings.statusLow, InsightSeverity.WARNING)
-        else -> MetricStatus(strings.statusGood, InsightSeverity.OPTIMAL)
+    fun phosphorusStatus(pPpm: Double, strings: AppStrings = EnglishStrings, plot: SoilPlot? = null): MetricStatus {
+        val target = plot?.let { CropPresets.findForCrop(it.cropType)?.phosphorusTargetPpm } ?: 15.0
+        return when {
+            pPpm <= 0.0 -> MetricStatus(strings.statusNotSet, InsightSeverity.OPTIMAL)
+            pPpm < target -> MetricStatus(strings.statusLow, InsightSeverity.WARNING)
+            else -> MetricStatus(strings.statusGood, InsightSeverity.OPTIMAL)
+        }
     }
 
-    fun potassiumStatus(kPpm: Double, strings: AppStrings = EnglishStrings): MetricStatus = when {
-        kPpm <= 0.0 -> MetricStatus(strings.statusNotSet, InsightSeverity.OPTIMAL)
-        kPpm < 150.0 -> MetricStatus(strings.statusLow, InsightSeverity.WARNING)
-        else -> MetricStatus(strings.statusGood, InsightSeverity.OPTIMAL)
+    fun potassiumStatus(kPpm: Double, strings: AppStrings = EnglishStrings, plot: SoilPlot? = null): MetricStatus {
+        val target = plot?.let { CropPresets.findForCrop(it.cropType)?.potassiumTargetPpm } ?: 150.0
+        return when {
+            kPpm <= 0.0 -> MetricStatus(strings.statusNotSet, InsightSeverity.OPTIMAL)
+            kPpm < target -> MetricStatus(strings.statusLow, InsightSeverity.WARNING)
+            else -> MetricStatus(strings.statusGood, InsightSeverity.OPTIMAL)
+        }
     }
 
     fun overallHealth(
@@ -303,10 +418,10 @@ object AgronomyAdvisor {
         val checks = listOf(
             phStatus(reading.ph, plot, strings),
             humidityStatus(reading.moisturePercent, plot, strings),
-            tempStatus(reading.temperatureC, strings),
-            nitrogenStatus(reading.nitrogenPpm, strings),
-            phosphorusStatus(reading.phosphorusPpm, strings),
-            potassiumStatus(reading.potassiumPpm, strings)
+            tempStatus(reading.temperatureC, strings, plot),
+            nitrogenStatus(reading.nitrogenPpm, strings, plot),
+            phosphorusStatus(reading.phosphorusPpm, strings, plot),
+            potassiumStatus(reading.potassiumPpm, strings, plot)
         )
         val outOfRange = checks.count { it.severity != InsightSeverity.OPTIMAL }
         val hasCritical = checks.any { it.severity == InsightSeverity.CRITICAL }

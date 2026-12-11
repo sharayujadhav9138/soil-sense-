@@ -15,6 +15,7 @@ object SoilSenseRoutes {
     const val PLOTS = "plots"
     const val SENSOR_CALIBRATION = "sensor_calibration"
     const val EDIT_PROFILE = "edit_profile"
+    const val CROP_SCAN = "crop_scan"
 
     val topLevelRoutes = setOf(HOME, HISTORY, TIPS, PROFILE)
 }

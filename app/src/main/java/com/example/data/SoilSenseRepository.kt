@@ -31,7 +31,7 @@ import kotlinx.coroutines.tasks.await
 class SoilSenseRepository(
     private val db: FirebaseFirestore,
     private val auth: FirebaseAuth = Firebase.auth
-) {
+) : SoilSenseDataSource {
     constructor(context: Context) : this(
         FirebaseFirestore.getInstance(
             context.applicationContext.getString(R.string.firestore_database_id)
@@ -47,7 +47,7 @@ class SoilSenseRepository(
         return uid
     }
 
-    fun observeUserProfile(userId: String): Flow<UserProfile?> = flow {
+    override fun observeUserProfile(userId: String): Flow<UserProfile?> = flow {
         val uid = requireUserId(userId)
         val path = "users/$uid"
         emitAll(
@@ -67,7 +67,7 @@ class SoilSenseRepository(
         )
     }
 
-    suspend fun createUserProfile(
+    override suspend fun createUserProfile(
         userId: String,
         fullName: String,
         email: String,
@@ -129,7 +129,7 @@ class SoilSenseRepository(
         }
     }
 
-    fun observePlots(userId: String): Flow<List<SoilPlot>> = flow {
+    override fun observePlots(userId: String): Flow<List<SoilPlot>> = flow {
         val uid = requireUserId(userId)
         val path = "users/$uid/plots"
         emitAll(
@@ -146,7 +146,7 @@ class SoilSenseRepository(
         )
     }
 
-    suspend fun createPlot(
+    override suspend fun createPlot(
         userId: String,
         name: String,
         cropType: String,
@@ -156,7 +156,7 @@ class SoilSenseRepository(
         moistureMax: Double,
         phMin: Double,
         phMax: Double,
-        notes: String? = null
+        notes: String?
     ): Result<String> {
         var path = "users/$userId/plots"
         return try {
@@ -197,7 +197,7 @@ class SoilSenseRepository(
         }
     }
 
-    suspend fun updatePlot(
+    override suspend fun updatePlot(
         userId: String,
         plotId: String,
         name: String,
@@ -208,8 +208,8 @@ class SoilSenseRepository(
         moistureMax: Double,
         phMin: Double,
         phMax: Double,
-        linkedDeviceId: String? = null,
-        notes: String? = null
+        linkedDeviceId: String?,
+        notes: String?
     ): Result<Unit> {
         val path = "users/$userId/plots/$plotId"
         return try {
@@ -249,7 +249,7 @@ class SoilSenseRepository(
         }
     }
 
-    suspend fun deletePlot(userId: String, plotId: String): Result<Unit> {
+    override suspend fun deletePlot(userId: String, plotId: String): Result<Unit> {
         val path = "users/$userId/plots/$plotId"
         return try {
             val uid = requireUserId(userId)
@@ -265,7 +265,7 @@ class SoilSenseRepository(
         }
     }
 
-    fun observeDevices(userId: String): Flow<List<Esp32Device>> = flow {
+    override fun observeDevices(userId: String): Flow<List<Esp32Device>> = flow {
         val uid = requireUserId(userId)
         val path = "users/$uid/devices"
         emitAll(
@@ -282,15 +282,15 @@ class SoilSenseRepository(
         )
     }
 
-    suspend fun addDevice(
+    override suspend fun addDevice(
         userId: String,
         name: String,
         connectionType: ConnectionType,
         address: String,
-        assignedPlotId: String? = null,
-        firmwareVersion: String? = null,
-        dryCalibrationRaw: Double = 3200.0,
-        wetCalibrationRaw: Double = 1350.0
+        assignedPlotId: String?,
+        firmwareVersion: String?,
+        dryCalibrationRaw: Double,
+        wetCalibrationRaw: Double
     ): Result<String> {
         var path = "users/$userId/devices"
         return try {
@@ -325,16 +325,16 @@ class SoilSenseRepository(
         }
     }
 
-    suspend fun updateDevice(
+    override suspend fun updateDevice(
         userId: String,
         deviceId: String,
         name: String,
         address: String,
         assignedPlotId: String?,
         batteryPercent: Double,
-        firmwareVersion: String? = null,
-        dryCalibrationRaw: Double = 3200.0,
-        wetCalibrationRaw: Double = 1350.0
+        firmwareVersion: String?,
+        dryCalibrationRaw: Double,
+        wetCalibrationRaw: Double
     ): Result<Unit> {
         val path = "users/$userId/devices/$deviceId"
         return try {
@@ -366,7 +366,7 @@ class SoilSenseRepository(
         }
     }
 
-    suspend fun deleteDevice(userId: String, deviceId: String): Result<Unit> {
+    override suspend fun deleteDevice(userId: String, deviceId: String): Result<Unit> {
         val path = "users/$userId/devices/$deviceId"
         return try {
             val uid = requireUserId(userId)
@@ -382,7 +382,7 @@ class SoilSenseRepository(
         }
     }
 
-    fun observeReadings(userId: String): Flow<List<SensorReading>> = flow {
+    override fun observeReadings(userId: String): Flow<List<SensorReading>> = flow {
         val uid = requireUserId(userId)
         val path = "users/$uid/readings"
         emitAll(
@@ -399,7 +399,7 @@ class SoilSenseRepository(
         )
     }
 
-    suspend fun addReading(
+    override suspend fun addReading(
         userId: String,
         plotId: String,
         source: ReadingSource,
@@ -409,9 +409,9 @@ class SoilSenseRepository(
         nitrogenPpm: Double,
         phosphorusPpm: Double,
         potassiumPpm: Double,
-        deviceId: String? = null,
-        batteryPercent: Double? = null,
-        note: String? = null
+        deviceId: String?,
+        batteryPercent: Double?,
+        note: String?
     ): Result<String> {
         var path = "users/$userId/readings"
         return try {
@@ -445,7 +445,7 @@ class SoilSenseRepository(
         }
     }
 
-    suspend fun deleteReading(userId: String, readingId: String): Result<Unit> {
+    override suspend fun deleteReading(userId: String, readingId: String): Result<Unit> {
         val path = "users/$userId/readings/$readingId"
         return try {
             val uid = requireUserId(userId)

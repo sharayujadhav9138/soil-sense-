@@ -32,6 +32,7 @@ import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.SegmentedButton
 import androidx.compose.material3.SegmentedButtonDefaults
 import androidx.compose.material3.SingleChoiceSegmentedButtonRow
@@ -69,7 +70,9 @@ import kotlinx.coroutines.delay
 
 @Composable
 fun AuthScreen(
-    onAuthSuccess: () -> Unit
+    isFirebaseConfigured: Boolean = true,
+    onAuthSuccess: () -> Unit,
+    onContinueOffline: () -> Unit = {}
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -81,7 +84,8 @@ fun AuthScreen(
     var isLoading by remember { mutableStateOf(false) }
     var errorMessage by remember { mutableStateOf<String?>(null) }
 
-    LaunchedEffect(Unit) {
+    LaunchedEffect(isFirebaseConfigured) {
+        if (!isFirebaseConfigured) return@LaunchedEffect
         delay(450L)
         attemptAutoSignIn(
             context = context,
@@ -248,6 +252,21 @@ fun AuthScreen(
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
 
+                        if (!isFirebaseConfigured) {
+                            Surface(
+                                color = MaterialTheme.colorScheme.secondaryContainer,
+                                shape = MaterialTheme.shapes.small,
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Text(
+                                    text = "Cloud Google Sign-In needs app/google-services.json from Firebase Console. You can still use every SoilSense feature right now in Local Farm Mode below.",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSecondaryContainer,
+                                    modifier = Modifier.padding(12.dp)
+                                )
+                            }
+                        }
+
                         if (errorMessage != null) {
                             Surface(
                                 color = MaterialTheme.colorScheme.errorContainer,
@@ -284,7 +303,7 @@ fun AuthScreen(
                                     }
                                 )
                             },
-                            enabled = !isLoading,
+                            enabled = !isLoading && isFirebaseConfigured,
                             shape = MaterialTheme.shapes.medium,
                             colors = ButtonDefaults.buttonColors(
                                 containerColor = MaterialTheme.colorScheme.primary,
@@ -317,6 +336,21 @@ fun AuthScreen(
                                     style = MaterialTheme.typography.labelLarge
                                 )
                             }
+                        }
+
+                        OutlinedButton(
+                            onClick = onContinueOffline,
+                            enabled = !isLoading,
+                            shape = MaterialTheme.shapes.medium,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(48.dp)
+                                .testTag("continue_offline_button")
+                        ) {
+                            Text(
+                                text = strings.authContinueOffline,
+                                style = MaterialTheme.typography.labelLarge
+                            )
                         }
 
                         Text(

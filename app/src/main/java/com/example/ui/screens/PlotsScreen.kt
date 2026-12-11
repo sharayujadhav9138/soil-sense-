@@ -20,6 +20,7 @@ import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -57,13 +58,17 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.example.data.model.CropPresets
 import com.example.data.model.Esp32Device
+import com.example.data.model.FarmActivityLog
+import com.example.data.model.FarmActivityType
 import com.example.data.model.SensorReading
 import com.example.data.model.SoilPlot
 import com.example.data.model.SoilType
 import com.example.data.model.TempUnit
 import com.example.hardware.BleHardwareState
 import com.example.hardware.BleLinkStatus
+import com.example.localization.LocalAppLanguage
 import com.example.localization.LocalAppStrings
 import com.example.ui.components.SoilSenseTopBar
 import com.example.ui.components.SoilTrendChart
@@ -116,6 +121,9 @@ fun PlotsScreen(
     ) -> Unit,
     onDeleteReading: (String) -> Unit,
     bleState: BleHardwareState = BleHardwareState(),
+    activities: List<FarmActivityLog> = emptyList(),
+    onAddActivity: (plotId: String, type: FarmActivityType, title: String, qty: String, durationMin: Int, costInr: Double, notes: String?) -> Unit = { _, _, _, _, _, _, _ -> },
+    onDeleteActivity: (String) -> Unit = {},
     onOpenDevices: (() -> Unit)? = null,
     onBack: (() -> Unit)? = null
 ) {
@@ -129,6 +137,7 @@ fun PlotsScreen(
         PlotDetailScreen(
             plot = detailPlot,
             readings = readings.filter { it.plotId == detailPlot.id },
+            activities = activities.filter { it.plotId == detailPlot.id },
             assignedDevice = devices.firstOrNull { it.assignedPlotId == detailPlot.id || it.id == detailPlot.linkedDeviceId },
             tempUnit = tempUnit,
             onBack = { detailPlotId = null },
@@ -140,7 +149,11 @@ fun PlotsScreen(
             onLogManualReading = { m, t, ph, n, p, k, note ->
                 onLogManualReading(detailPlot.id, m, t, ph, n, p, k, note)
             },
-            onDeleteReading = onDeleteReading
+            onDeleteReading = onDeleteReading,
+            onAddActivity = { type, title, qty, durationMin, costInr, notes ->
+                onAddActivity(detailPlot.id, type, title, qty, durationMin, costInr, notes)
+            },
+            onDeleteActivity = onDeleteActivity
         )
     } else {
         Column(
@@ -211,7 +224,9 @@ fun PlotsScreen(
                 } else {
                     items(plots, key = { it.id }) { plot ->
                         val latest = readings.firstOrNull { it.plotId == plot.id }
-                        val linkedDevice = devices.firstOrNull { it.assignedPlotId == plot.id }
+                        val linkedDevice = devices.firstOrNull {
+                            it.assignedPlotId == plot.id || it.id == plot.linkedDeviceId
+                        }
                         PlotListCard(
                             plot = plot,
                             latestReading = latest,
@@ -392,17 +407,22 @@ private fun PlotMetricPill(
 private fun PlotDetailScreen(
     plot: SoilPlot,
     readings: List<SensorReading>,
+    activities: List<FarmActivityLog>,
     assignedDevice: Esp32Device?,
     tempUnit: TempUnit,
     onBack: () -> Unit,
     onEdit: () -> Unit,
     onDelete: () -> Unit,
     onLogManualReading: (Double, Double, Double, Double, Double, Double, String?) -> Unit,
-    onDeleteReading: (String) -> Unit
+    onDeleteReading: (String) -> Unit,
+    onAddActivity: (FarmActivityType, String, String, Int, Double, String?) -> Unit,
+    onDeleteActivity: (String) -> Unit
 ) {
     BackHandler(onBack = onBack)
+    val strings = LocalAppStrings.current
     var selectedMetric by rememberSaveable { mutableStateOf(TrendMetric.MOISTURE) }
     var showLogDialog by remember { mutableStateOf(false) }
+    var showActivityDialog by remember { mutableStateOf(false) }
     var confirmDelete by remember { mutableStateOf(false) }
 
     Box(
@@ -509,8 +529,8 @@ private fun PlotDetailScreen(
                             verticalArrangement = Arrangement.spacedBy(12.dp)
                         ) {
                             Text("Historical Telemetry", style = MaterialTheme.typography.titleMedium)
-                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                TrendMetric.entries.forEach { metric ->
+                            LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                items(TrendMetric.entries) { metric ->
                                     FilterChip(
                                         selected = selectedMetric == metric,
                                         onClick = { selectedMetric = metric },
@@ -581,7 +601,80 @@ private fun PlotDetailScreen(
                     )
                 }
             }
+
+            // Irrigation & Fertilizer Logbook + Cost Tracker
+            item {
+                val totalSpend = activities.sumOf { it.costInr }
+                Row(
+                    modifier = Modifier.fillMaxWidth().padding(top = 8.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column {
+                        Text(strings.farmLogbookTitle, style = MaterialTheme.typography.titleMedium)
+                        Text(
+                            text = "Cycle Spend: ₹${String.format(Locale.US, "%.0f", totalSpend)} • ${activities.size} entries",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.primary
+                        )
+                    }
+                    Button(onClick = { showActivityDialog = true }) {
+                        Icon(Icons.Rounded.Add, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text(strings.addActivityButton)
+                    }
+                }
+            }
+
+            if (activities.isNotEmpty()) {
+                items(activities, key = { it.id }) { log ->
+                    Surface(
+                        shape = MaterialTheme.shapes.medium,
+                        color = MaterialTheme.colorScheme.surface,
+                        tonalElevation = 1.dp,
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(14.dp),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                Text(
+                                    text = "${log.resolvedType().label}: ${log.title}",
+                                    style = MaterialTheme.typography.titleSmall
+                                )
+                                Text(
+                                    text = buildString {
+                                        if (log.quantityLabel.isNotBlank()) append("${log.quantityLabel} • ")
+                                        if (log.durationMinutes > 0) append("${log.durationMinutes} min • ")
+                                        append("₹${String.format(Locale.US, "%.0f", log.costInr)}")
+                                    },
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                                log.notes?.let {
+                                    Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                }
+                            }
+                            IconButton(onClick = { onDeleteActivity(log.id) }) {
+                                Icon(Icons.Rounded.DeleteOutline, contentDescription = "Delete activity")
+                            }
+                        }
+                    }
+                }
+            }
         }
+    }
+
+    if (showActivityDialog) {
+        LogActivityDialog(
+            onDismiss = { showActivityDialog = false },
+            onSubmit = { type, title, qty, dur, cost, notes ->
+                showActivityDialog = false
+                onAddActivity(type, title, qty, dur, cost, notes)
+            }
+        )
     }
 
     if (showLogDialog) {
@@ -722,6 +815,8 @@ private fun PlotEditorDialog(
         notes: String?
     ) -> Unit
 ) {
+    val strings = LocalAppStrings.current
+    val language = LocalAppLanguage.current
     var name by rememberSaveable { mutableStateOf(existing?.name ?: "") }
     var cropType by rememberSaveable { mutableStateOf(existing?.cropType ?: "") }
     var soilType by rememberSaveable { mutableStateOf(existing?.resolvedSoilType() ?: SoilType.LOAM) }
@@ -759,6 +854,25 @@ private fun PlotEditorDialog(
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth().testTag("plot_crop_input")
                 )
+                Text(strings.cropPresetLabel, style = MaterialTheme.typography.labelMedium)
+                LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    items(CropPresets.all, key = { it.id }) { preset ->
+                        val label = preset.displayName(language)
+                        FilterChip(
+                            selected = cropType.equals(label, ignoreCase = true) ||
+                                cropType.equals(preset.englishName, ignoreCase = true),
+                            onClick = {
+                                cropType = label
+                                soilType = preset.recommendedSoil
+                                moistureMinText = preset.moistureMin.toInt().toString()
+                                moistureMaxText = preset.moistureMax.toInt().toString()
+                                phMinText = String.format(Locale.US, "%.1f", preset.phMin)
+                                phMaxText = String.format(Locale.US, "%.1f", preset.phMax)
+                            },
+                            label = { Text(label) }
+                        )
+                    }
+                }
                 Text("Soil Classification", style = MaterialTheme.typography.labelMedium)
                 FlowRow(
                     horizontalArrangement = Arrangement.spacedBy(6.dp),
@@ -864,6 +978,107 @@ private fun PlotEditorDialog(
             ) {
                 Text(if (existing == null) "Create Plot" else "Save")
             }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) { Text("Cancel") }
+        }
+    )
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun LogActivityDialog(
+    onDismiss: () -> Unit,
+    onSubmit: (FarmActivityType, String, String, Int, Double, String?) -> Unit
+) {
+    var type by rememberSaveable { mutableStateOf(FarmActivityType.FERTILIZER) }
+    var title by rememberSaveable { mutableStateOf("") }
+    var quantity by rememberSaveable { mutableStateOf("") }
+    var durationText by rememberSaveable { mutableStateOf("0") }
+    var costText by rememberSaveable { mutableStateOf("0") }
+    var notes by rememberSaveable { mutableStateOf("") }
+    var errorText by rememberSaveable { mutableStateOf<String?>(null) }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Log Farm Activity") },
+        text = {
+            Column(
+                modifier = Modifier.fillMaxWidth().verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    FarmActivityType.entries.forEach { t ->
+                        FilterChip(
+                            selected = type == t,
+                            onClick = { type = t },
+                            label = { Text(t.label) }
+                        )
+                    }
+                }
+                OutlinedTextField(
+                    value = title,
+                    onValueChange = { title = it; errorText = null },
+                    label = { Text("Activity / Input Name *") },
+                    placeholder = { Text("e.g., Drip Irrigation or DAP 18-46-0") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
+                )
+                OutlinedTextField(
+                    value = quantity,
+                    onValueChange = { quantity = it },
+                    label = { Text("Quantity (optional)") },
+                    placeholder = { Text("e.g., 5 kg or 200 L") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
+                )
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedTextField(
+                        value = durationText,
+                        onValueChange = { durationText = it },
+                        label = { Text("Duration (min)") },
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                        singleLine = true,
+                        modifier = Modifier.weight(1f)
+                    )
+                    OutlinedTextField(
+                        value = costText,
+                        onValueChange = { costText = it },
+                        label = { Text("Cost (₹)") },
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                        singleLine = true,
+                        modifier = Modifier.weight(1f)
+                    )
+                }
+                OutlinedTextField(
+                    value = notes,
+                    onValueChange = { notes = it },
+                    label = { Text("Notes (optional)") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
+                )
+                if (errorText != null) {
+                    Text(errorText!!, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
+                }
+            }
+        },
+        confirmButton = {
+            Button(
+                onClick = {
+                    if (title.isBlank()) {
+                        errorText = "Enter an activity or input name."
+                    } else {
+                        onSubmit(
+                            type,
+                            title.trim(),
+                            quantity.trim(),
+                            durationText.toIntOrNull() ?: 0,
+                            costText.toDoubleOrNull() ?: 0.0,
+                            notes.trim().takeIf { it.isNotEmpty() }
+                        )
+                    }
+                }
+            ) { Text("Save") }
         },
         dismissButton = {
             TextButton(onClick = onDismiss) { Text("Cancel") }

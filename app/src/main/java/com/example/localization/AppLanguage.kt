@@ -3,6 +3,9 @@ package com.example.localization
 import android.content.Context
 import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.staticCompositionLocalOf
+import com.example.data.model.FarmScale
+import com.example.data.model.SoilType
+import com.example.data.model.TempUnit
 
 enum class AppLanguage(
     val code: String,
@@ -22,6 +25,9 @@ enum class AppLanguage(
 object LanguagePreferences {
     private const val PREFS_NAME = "soilsense_prefs"
     private const val KEY_LANGUAGE = "app_language"
+    private const val KEY_SOIL_ALERTS = "soil_alerts_enabled"
+    private const val KEY_LOCAL_SESSION = "local_session_active"
+    private const val KEY_BG_WIFI_SYNC = "bg_wifi_sync_enabled"
 
     fun load(context: Context): AppLanguage {
         val code = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
@@ -33,6 +39,39 @@ object LanguagePreferences {
         context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
             .edit()
             .putString(KEY_LANGUAGE, language.code)
+            .apply()
+    }
+
+    fun loadSoilAlertsEnabled(context: Context): Boolean =
+        context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            .getBoolean(KEY_SOIL_ALERTS, true)
+
+    fun saveSoilAlertsEnabled(context: Context, enabled: Boolean) {
+        context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            .edit()
+            .putBoolean(KEY_SOIL_ALERTS, enabled)
+            .apply()
+    }
+
+    fun isLocalSessionActive(context: Context): Boolean =
+        context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            .getBoolean(KEY_LOCAL_SESSION, false)
+
+    fun setLocalSessionActive(context: Context, active: Boolean) {
+        context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            .edit()
+            .putBoolean(KEY_LOCAL_SESSION, active)
+            .apply()
+    }
+
+    fun loadBackgroundWifiSyncEnabled(context: Context): Boolean =
+        context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            .getBoolean(KEY_BG_WIFI_SYNC, false)
+
+    fun saveBackgroundWifiSyncEnabled(context: Context, enabled: Boolean) {
+        context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            .edit()
+            .putBoolean(KEY_BG_WIFI_SYNC, enabled)
             .apply()
     }
 }
@@ -70,6 +109,7 @@ data class AppStrings(
     val authSignInBody: String,
     val authCtaCreateGoogle: String,
     val authCtaSignInGoogle: String,
+    val authContinueOffline: String,
     val authSecurityNote: String,
     val authFeatureEsp32Title: String,
     val authFeatureEsp32Sub: String,
@@ -247,7 +287,33 @@ data class AppStrings(
     val tipSensorBody: String,
     val lowNitrogen: String,
     val lowPhosphorus: String,
-    val lowPotassium: String
+    val lowPotassium: String,
+
+    // Phase 1-5 Additions
+    val cropPresetLabel: String,
+    val irrigationControlTitle: String,
+    val pumpOnLabel: String,
+    val pumpOffLabel: String,
+    val autoIrrigationLabel: String,
+    val provisionWifiTitle: String,
+    val backgroundSyncTitle: String,
+    val backgroundSyncSub: String,
+    val aiSoilDoctorTitle: String,
+    val askAiButton: String,
+    val leafDiagnosisTitle: String,
+    val scanLeafButton: String,
+    val weatherRainSkipTitle: String,
+    val farmLogbookTitle: String,
+    val addActivityButton: String,
+    val farmSharingTitle: String,
+    val shareFarmButton: String,
+    val exportReportTitle: String,
+    val exportCsvLabel: String,
+    val exportPdfLabel: String,
+    val pendingSyncLabel: (Int) -> String,
+    val soilTypeLabel: (SoilType) -> String,
+    val farmScaleLabel: (FarmScale) -> String,
+    val tempUnitLabel: (TempUnit) -> String
 )
 
 val EnglishStrings = AppStrings(
@@ -275,6 +341,7 @@ val EnglishStrings = AppStrings(
     authSignInBody = "Sign in to sync your soil plots, historical sensor trends, and paired ESP32 nodes across devices.",
     authCtaCreateGoogle = "Create Account with Google",
     authCtaSignInGoogle = "Sign in with Google",
+    authContinueOffline = "Continue in Local Farm Mode (Offline)",
     authSecurityNote = "Secured with Google Sign-In. New accounts complete a quick farm profile setup next.",
     authFeatureEsp32Title = "ESP32 Sensor Ready",
     authFeatureEsp32Sub = "Connect via Bluetooth LE GATT or local Wi-Fi HTTP JSON endpoint.",
@@ -432,7 +499,31 @@ val EnglishStrings = AppStrings(
     tipSensorBody = "Keep your ESP32 sensor paired via BLE or Wi-Fi for continuous automatic updates.",
     lowNitrogen = "nitrogen (add compost or green manure)",
     lowPhosphorus = "phosphorus (add bone meal or PSB biofertilizer)",
-    lowPotassium = "potassium (add composted residue or wood ash)"
+    lowPotassium = "potassium (add composted residue or wood ash)",
+    cropPresetLabel = "Crop Preset",
+    irrigationControlTitle = "Smart Irrigation & Pump",
+    pumpOnLabel = "Pump ON",
+    pumpOffLabel = "Pump OFF",
+    autoIrrigationLabel = "Auto-irrigate below target",
+    provisionWifiTitle = "Provision Wi-Fi over BLE",
+    backgroundSyncTitle = "Background ESP32 Auto-Sync",
+    backgroundSyncSub = "Poll Wi-Fi nodes every 15 min for alerts",
+    aiSoilDoctorTitle = "AI Soil Doctor (Gemini)",
+    askAiButton = "Generate Dosage Plan",
+    leafDiagnosisTitle = "Leaf & Soil Photo Diagnosis",
+    scanLeafButton = "Scan Leaf / Soil",
+    weatherRainSkipTitle = "Weather & Rain Skip",
+    farmLogbookTitle = "Irrigation & Fertilizer Logbook",
+    addActivityButton = "Log Activity",
+    farmSharingTitle = "Farm Access & Sharing",
+    shareFarmButton = "Invite Agronomist",
+    exportReportTitle = "Export Soil Report",
+    exportCsvLabel = "Export CSV",
+    exportPdfLabel = "Share PDF Card",
+    pendingSyncLabel = { n -> "$n pending cloud sync" },
+    soilTypeLabel = { it.label },
+    farmScaleLabel = { it.label },
+    tempUnitLabel = { it.label }
 )
 
 val HindiStrings = AppStrings(
@@ -460,6 +551,7 @@ val HindiStrings = AppStrings(
     authSignInBody = "अपने खेत के प्लॉट, सेंसर इतिहास और जुड़े ESP32 डिवाइस सिंक करने के लिए साइन इन करें।",
     authCtaCreateGoogle = "Google से खाता बनाएं",
     authCtaSignInGoogle = "Google से साइन इन करें",
+    authContinueOffline = "ऑफ़लाइन लोकल फार्म मोड में जारी रखें",
     authSecurityNote = "Google साइन-इन द्वारा सुरक्षित। नए खातों के लिए अगला चरण खेत प्रोफ़ाइल सेटअप है।",
     authFeatureEsp32Title = "ESP32 सेंसर तैयार",
     authFeatureEsp32Sub = "ब्लूटूथ LE या लोकल वाई-फाई HTTP JSON के माध्यम से जोड़ें।",
@@ -617,7 +709,52 @@ val HindiStrings = AppStrings(
     tipSensorBody = "लगातार ऑटोमैटिक अपडेट के लिए अपने ESP32 सेंसर को BLE या Wi-Fi से जोड़े रखें।",
     lowNitrogen = "नाइट्रोजन (कम्पोस्ट या हरी खाद डालें)",
     lowPhosphorus = "फॉस्फोरस (बोन मील या PSB जैव-उर्वरक डालें)",
-    lowPotassium = "पोटाश (कम्पोस्ट अवशेष या लकड़ी की राख डालें)"
+    lowPotassium = "पोटाश (कम्पोस्ट अवशेष या लकड़ी की राख डालें)",
+    cropPresetLabel = "फसल प्रीसेट",
+    irrigationControlTitle = "स्मार्ट सिंचाई और पंप",
+    pumpOnLabel = "पंप चालू",
+    pumpOffLabel = "पंप बंद",
+    autoIrrigationLabel = "कम नमी पर ऑटो-सिंचाई",
+    provisionWifiTitle = "BLE से Wi-Fi सेटअप करें",
+    backgroundSyncTitle = "बैकग्राउंड ESP32 ऑटो-सिंक",
+    backgroundSyncSub = "अलर्ट के लिए हर 15 मिनट में जांच",
+    aiSoilDoctorTitle = "AI मिट्टी डॉक्टर (Gemini)",
+    askAiButton = "खाद की मात्रा जानें",
+    leafDiagnosisTitle = "पत्ती और मिट्टी फोटो जांच",
+    scanLeafButton = "फोटो स्कैन करें",
+    weatherRainSkipTitle = "मौसम और बारिश सलाह",
+    farmLogbookTitle = "सिंचाई और खाद लॉगबुक",
+    addActivityButton = "गतिविधि दर्ज करें",
+    farmSharingTitle = "खेत साझा करें",
+    shareFarmButton = "कृषि सलाहकार जोड़ें",
+    exportReportTitle = "रिपोर्ट एक्सपोर्ट करें",
+    exportCsvLabel = "CSV डाउनलोड",
+    exportPdfLabel = "PDF कार्ड भेजें",
+    pendingSyncLabel = { n -> "$n क्लाउड सिंक बाकी" },
+    soilTypeLabel = {
+        when (it) {
+            SoilType.LOAM -> "दोमट"
+            SoilType.CLAY -> "चिकनी"
+            SoilType.SANDY -> "रेतीली"
+            SoilType.SILT -> "गाद"
+            SoilType.PEAT -> "पीट"
+            SoilType.CHALKY -> "चूना युक्त"
+        }
+    },
+    farmScaleLabel = {
+        when (it) {
+            FarmScale.HOME_GARDEN -> "घर का बगीचा"
+            FarmScale.GREENHOUSE -> "ग्रीनहाउस"
+            FarmScale.SMALLHOLDER -> "छोटा खेत"
+            FarmScale.COMMERCIAL -> "व्यावसायिक खेत"
+        }
+    },
+    tempUnitLabel = {
+        when (it) {
+            TempUnit.CELSIUS -> "सेल्सियस (°C)"
+            TempUnit.FAHRENHEIT -> "फ़ारेनहाइट (°F)"
+        }
+    }
 )
 
 val MarathiStrings = AppStrings(
@@ -645,6 +782,7 @@ val MarathiStrings = AppStrings(
     authSignInBody = "तुमचे प्लॉट, सेन्सर इतिहास आणि जोडलेले ESP32 डिव्हाइस सिंक करण्यासाठी साइन इन करा.",
     authCtaCreateGoogle = "Google सह खाते तयार करा",
     authCtaSignInGoogle = "Google सह साइन इन करा",
+    authContinueOffline = "ऑफलाइन लोकल फार्म मोडमध्ये सुरू ठेवा",
     authSecurityNote = "Google साइन-इनने सुरक्षित. नवीन खात्यांसाठी पुढे शेताचा प्रोफाइल सेटअप आहे.",
     authFeatureEsp32Title = "ESP32 सेन्सर सज्ज",
     authFeatureEsp32Sub = "ब्लूटूथ LE किंवा लोकल वाय-फाय HTTP JSON द्वारे जोडा.",
@@ -802,7 +940,52 @@ val MarathiStrings = AppStrings(
     tipSensorBody = "सतत स्वयंचलित अपडेट्ससाठी तुमचा ESP32 सेन्सर BLE किंवा Wi-Fi ने जोडलेला ठेवा.",
     lowNitrogen = "नायट्रोजन (कंपोस्ट किंवा हिरवळीचे खत घाला)",
     lowPhosphorus = "फॉस्फरस (बोन मील किंवा PSB जैविक खत घाला)",
-    lowPotassium = "पोटॅश (कंपोस्ट किंवा लाकडाची राख घाला)"
+    lowPotassium = "पोटॅश (कंपोस्ट किंवा लाकडाची राख घाला)",
+    cropPresetLabel = "पीक प्रीसेट",
+    irrigationControlTitle = "स्मार्ट सिंचन आणि पंप",
+    pumpOnLabel = "पंप चालू",
+    pumpOffLabel = "पंप बंद",
+    autoIrrigationLabel = "कमी ओलाव्यावर ऑटो-सिंचन",
+    provisionWifiTitle = "BLE द्वारे Wi-Fi सेटअप",
+    backgroundSyncTitle = "बॅकग्राउंड ESP32 ऑटो-सिंक",
+    backgroundSyncSub = "अलर्टसाठी दर 15 मिनिटांनी तपासणी",
+    aiSoilDoctorTitle = "AI माती डॉक्टर (Gemini)",
+    askAiButton = "खताचे प्रमाण पहा",
+    leafDiagnosisTitle = "पान व माती फोटो तपासणी",
+    scanLeafButton = "फोटो स्कॅन करा",
+    weatherRainSkipTitle = "हवामान आणि पाऊस सल्ला",
+    farmLogbookTitle = "सिंचन व खत नोंदवही",
+    addActivityButton = "नोंद जोडा",
+    farmSharingTitle = "शेत शेअरिंग",
+    shareFarmButton = "कृषी तज्ञ जोडा",
+    exportReportTitle = "अहवाल एक्सपोर्ट करा",
+    exportCsvLabel = "CSV एक्सपोर्ट",
+    exportPdfLabel = "PDF कार्ड शेअर करा",
+    pendingSyncLabel = { n -> "$n क्लाउड सिंक प्रलंबित" },
+    soilTypeLabel = {
+        when (it) {
+            SoilType.LOAM -> "पोयटा"
+            SoilType.CLAY -> "चिकणमाती"
+            SoilType.SANDY -> "वालुकामय"
+            SoilType.SILT -> "गाळाची माती"
+            SoilType.PEAT -> "पीट माती"
+            SoilType.CHALKY -> "चुनखडी"
+        }
+    },
+    farmScaleLabel = {
+        when (it) {
+            FarmScale.HOME_GARDEN -> "घरगुती बाग"
+            FarmScale.GREENHOUSE -> "हरितगृह"
+            FarmScale.SMALLHOLDER -> "लहान शेत"
+            FarmScale.COMMERCIAL -> "व्यावसायिक शेत"
+        }
+    },
+    tempUnitLabel = {
+        when (it) {
+            TempUnit.CELSIUS -> "सेल्सिअस (°C)"
+            TempUnit.FAHRENHEIT -> "फॅरेनहाइट (°F)"
+        }
+    }
 )
 
 fun stringsForLanguage(language: AppLanguage): AppStrings = when (language) {

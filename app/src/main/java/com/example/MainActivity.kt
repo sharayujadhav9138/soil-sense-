@@ -69,8 +69,12 @@ import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
 import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
+import com.example.auth.isFirebaseConfigured
 import com.example.auth.signOutUser
+import com.example.data.LocalSoilSenseStore
+import com.example.data.SoilSenseDataSource
 import com.example.data.SoilSenseRepository
+import com.example.data.local.OfflineFirstRepository
 import com.example.hardware.Esp32BleManager
 import com.example.hardware.Esp32WifiClient
 import com.example.localization.AppStrings
@@ -83,6 +87,7 @@ import com.example.navigation.SoilSenseRoutes
 import com.example.ui.screens.AccountScreen
 import com.example.ui.screens.AccountSetupScreen
 import com.example.ui.screens.AuthScreen
+import com.example.ui.screens.CropScanScreen
 import com.example.ui.screens.DashboardScreen
 import com.example.ui.screens.DevicesScreen
 import com.example.ui.screens.EditProfileScreen
@@ -98,6 +103,8 @@ import com.example.ui.theme.SoilSenseTheme
 import com.example.viewmodel.SoilSenseViewModel
 import com.example.viewmodel.UiState
 import com.google.firebase.Firebase
+import com.google.firebase.appcheck.appCheck
+import com.google.firebase.appcheck.debug.DebugAppCheckProviderFactory
 import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.auth.FirebaseUser
 import com.google.firebase.auth.auth
@@ -108,6 +115,13 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
+        if (isFirebaseConfigured(this) && BuildConfig.DEBUG) {
+            runCatching {
+                Firebase.appCheck.installAppCheckProviderFactory(
+                    DebugAppCheckProviderFactory.getInstance()
+                )
+            }
+        }
         setContent {
             var appLanguage by remember {
                 mutableStateOf(LanguagePreferences.load(this@MainActivity))
@@ -145,20 +159,29 @@ private val AppDestinations = listOf(
 
 @Composable
 fun SoilSenseAppRoot() {
+    val context = LocalContext.current
+    val firebaseReady = remember(context) { isFirebaseConfigured(context) }
     var showSplash by rememberSaveable { mutableStateOf(true) }
-    var currentUser by remember { mutableStateOf<FirebaseUser?>(Firebase.auth.currentUser) }
+    var isLocalSession by rememberSaveable { mutableStateOf(LanguagePreferences.isLocalSessionActive(context)) }
+    var currentUser by remember {
+        mutableStateOf<FirebaseUser?>(if (firebaseReady) Firebase.auth.currentUser else null)
+    }
 
     LaunchedEffect(Unit) {
         delay(1100L)
         showSplash = false
     }
 
-    DisposableEffect(Unit) {
-        val listener = FirebaseAuth.AuthStateListener { auth ->
-            currentUser = auth.currentUser
+    DisposableEffect(firebaseReady) {
+        if (!firebaseReady) {
+            onDispose {}
+        } else {
+            val listener = FirebaseAuth.AuthStateListener { auth ->
+                currentUser = auth.currentUser
+            }
+            Firebase.auth.addAuthStateListener(listener)
+            onDispose { Firebase.auth.removeAuthStateListener(listener) }
         }
-        Firebase.auth.addAuthStateListener(listener)
-        onDispose { Firebase.auth.removeAuthStateListener(listener) }
     }
 
     if (showSplash) {
@@ -167,17 +190,42 @@ fun SoilSenseAppRoot() {
     }
 
     val user = currentUser
-    if (user == null) {
+    if (user == null && !isLocalSession) {
         AuthScreen(
-            onAuthSuccess = { currentUser = Firebase.auth.currentUser }
+            isFirebaseConfigured = firebaseReady,
+            onAuthSuccess = {
+                if (firebaseReady) {
+                    LanguagePreferences.setLocalSessionActive(context, false)
+                    isLocalSession = false
+                    currentUser = Firebase.auth.currentUser
+                }
+            },
+            onContinueOffline = {
+                LanguagePreferences.setLocalSessionActive(context, true)
+                isLocalSession = true
+            }
         )
-    } else {
+    } else if (user != null) {
         key(user.uid) {
             AuthenticatedSoilSenseApp(
                 currentUserId = user.uid,
                 userEmail = user.email.orEmpty(),
                 userDisplayName = user.displayName.orEmpty(),
+                useCloudFirestore = true,
                 onSignedOut = { currentUser = null }
+            )
+        }
+    } else {
+        key(LocalSoilSenseStore.LOCAL_USER_ID) {
+            AuthenticatedSoilSenseApp(
+                currentUserId = LocalSoilSenseStore.LOCAL_USER_ID,
+                userEmail = "Local Farm Workspace",
+                userDisplayName = "",
+                useCloudFirestore = false,
+                onSignedOut = {
+                    LanguagePreferences.setLocalSessionActive(context, false)
+                    isLocalSession = false
+                }
             )
         }
     }
@@ -188,6 +236,7 @@ private fun AuthenticatedSoilSenseApp(
     currentUserId: String,
     userEmail: String,
     userDisplayName: String,
+    useCloudFirestore: Boolean,
     onSignedOut: () -> Unit
 ) {
     val context = LocalContext.current
@@ -196,25 +245,46 @@ private fun AuthenticatedSoilSenseApp(
     val credentialManager = remember(context) { CredentialManager.create(context) }
 
     val viewModel: SoilSenseViewModel = viewModel(
-        key = currentUserId,
+        key = "${currentUserId}_$useCloudFirestore",
         factory = viewModelFactory {
             initializer {
                 val app = checkNotNull(this[APPLICATION_KEY]) {
                     "APPLICATION_KEY missing from CreationExtras"
                 }
-                val databaseId = app.getString(R.string.firestore_database_id)
-                val db = FirebaseFirestore.getInstance(databaseId)
+                val cloudRepo = if (useCloudFirestore) {
+                    val databaseId = app.getString(R.string.firestore_database_id)
+                    SoilSenseRepository(FirebaseFirestore.getInstance(databaseId))
+                } else {
+                    null
+                }
+                val offlineFirst = OfflineFirstRepository(app, cloudRepo)
                 SoilSenseViewModel(
-                    repository = SoilSenseRepository(db),
+                    repository = offlineFirst,
                     bleManager = Esp32BleManager(app),
                     wifiClient = Esp32WifiClient(),
                     currentUserId = currentUserId,
                     initialEmail = userEmail,
-                    initialDisplayName = userDisplayName
+                    initialDisplayName = userDisplayName,
+                    appContext = app.applicationContext
                 )
             }
         }
     )
+
+    LaunchedEffect(currentUserId, useCloudFirestore) {
+        val appCtx = context.applicationContext
+        val cloudRepo = if (useCloudFirestore) {
+            val databaseId = appCtx.getString(R.string.firestore_database_id)
+            SoilSenseRepository(FirebaseFirestore.getInstance(databaseId))
+        } else null
+        val offlineFirst = OfflineFirstRepository(appCtx, cloudRepo)
+        offlineFirst.importLegacyLocalJsonIfNeeded()
+        if (useCloudFirestore) {
+            offlineFirst.migrateLocalFarmToCloudIfNeeded(currentUserId)
+            offlineFirst.startCloudMirror(currentUserId, scope)
+            offlineFirst.flushPendingSync(currentUserId)
+        }
+    }
 
     val profileState by viewModel.profileState.collectAsStateWithLifecycle()
     val plotsState by viewModel.plotsState.collectAsStateWithLifecycle()
@@ -224,6 +294,13 @@ private fun AuthenticatedSoilSenseApp(
     val selectedPlotId by viewModel.selectedPlotId.collectAsStateWithLifecycle()
     val isBusy by viewModel.isBusy.collectAsStateWithLifecycle()
     val feedbackMessage by viewModel.feedbackMessage.collectAsStateWithLifecycle()
+    val activities by viewModel.activitiesState.collectAsStateWithLifecycle()
+    val shareMembers by viewModel.shareMembersState.collectAsStateWithLifecycle()
+    val pendingSyncCount by viewModel.pendingSyncCount.collectAsStateWithLifecycle()
+    val weatherSummary by viewModel.weatherState.collectAsStateWithLifecycle()
+    val aiDosage by viewModel.aiDosageState.collectAsStateWithLifecycle()
+    val aiPhotoDiagnosis by viewModel.aiPhotoState.collectAsStateWithLifecycle()
+    val isAiBusy by viewModel.isAiBusy.collectAsStateWithLifecycle()
 
     val snackbarHostState = remember { SnackbarHostState() }
     LaunchedEffect(feedbackMessage) {
@@ -234,12 +311,17 @@ private fun AuthenticatedSoilSenseApp(
     }
 
     val handleSignOut: () -> Unit = {
-        signOutUser(
-            credentialManager = credentialManager,
-            scope = scope,
-            onBeforeSignOut = { viewModel.cleanupHardware() },
-            onSignOutComplete = onSignedOut
-        )
+        if (!useCloudFirestore) {
+            viewModel.cleanupHardware()
+            onSignedOut()
+        } else {
+            signOutUser(
+                credentialManager = credentialManager,
+                scope = scope,
+                onBeforeSignOut = { viewModel.cleanupHardware() },
+                onSignOutComplete = onSignedOut
+            )
+        }
     }
 
     when (val pState = profileState) {
@@ -434,13 +516,20 @@ private fun AuthenticatedSoilSenseApp(
                                         selectedPlotId = selectedPlotId,
                                         bleState = bleState,
                                         isBusy = isBusy,
+                                        weatherSummary = weatherSummary,
+                                        pendingSyncCount = pendingSyncCount,
                                         onSelectPlot = { viewModel.selectPlot(it) },
                                         onOpenParameters = { navController.navigate(SoilSenseRoutes.SOIL_PARAMETERS) },
                                         onOpenTipsTab = { navigateTopLevel(SoilSenseRoutes.TIPS) },
                                         onOpenPlots = { navController.navigate(SoilSenseRoutes.PLOTS) },
                                         onOpenDevices = { navController.navigate(SoilSenseRoutes.ESP32_DEVICES) },
                                         onOpenLogReading = { navController.navigate(SoilSenseRoutes.LOG_READING) },
-                                        onSyncWifiDevice = { dev, plotId -> viewModel.syncWifiEsp32(dev, plotId) }
+                                        onSyncWifiDevice = { dev, plotId -> viewModel.syncWifiEsp32(dev, plotId) },
+                                        onToggleIrrigation = { plot, pumpOn, autoMode, dev ->
+                                            viewModel.togglePlotIrrigation(plot, pumpOn, autoMode, dev)
+                                        },
+                                        onRefreshWeather = { loc -> viewModel.refreshWeather(loc) },
+                                        onFlushSync = { viewModel.flushPendingCloudSync() }
                                     )
                                 }
 
@@ -453,11 +542,13 @@ private fun AuthenticatedSoilSenseApp(
                                         selectedPlotId = selectedPlotId,
                                         bleState = bleState,
                                         tempUnit = profile.resolvedTempUnit(),
+                                        farmName = profile.farmName,
                                         onSelectPlot = { viewModel.selectPlot(it) },
                                         onOpenPlots = { navController.navigate(SoilSenseRoutes.PLOTS) },
                                         onOpenDevices = { navController.navigate(SoilSenseRoutes.ESP32_DEVICES) },
                                         onOpenLogReading = { navController.navigate(SoilSenseRoutes.LOG_READING) },
-                                        onDeleteReading = { viewModel.deleteReading(it) }
+                                        onDeleteReading = { viewModel.deleteReading(it) },
+                                        onShowMessage = { viewModel.postFeedback(it) }
                                     )
                                 }
 
@@ -469,9 +560,18 @@ private fun AuthenticatedSoilSenseApp(
                                         readings = readings,
                                         selectedPlotId = selectedPlotId,
                                         bleState = bleState,
+                                        aiDosage = aiDosage,
+                                        isAiBusy = isAiBusy,
                                         onSelectPlot = { viewModel.selectPlot(it) },
                                         onOpenDevices = { navController.navigate(SoilSenseRoutes.ESP32_DEVICES) },
-                                        onOpenLogReading = { navController.navigate(SoilSenseRoutes.LOG_READING) }
+                                        onOpenLogReading = { navController.navigate(SoilSenseRoutes.LOG_READING) },
+                                        onOpenCropScan = {
+                                            viewModel.clearPhotoDiagnosis()
+                                            navController.navigate(SoilSenseRoutes.CROP_SCAN)
+                                        },
+                                        onGenerateAiDosage = { plot, latest, recent, lang ->
+                                            viewModel.generateAiDosagePlan(plot, latest, recent, lang)
+                                        }
                                     )
                                 }
 
@@ -483,6 +583,7 @@ private fun AuthenticatedSoilSenseApp(
                                         bleState = bleState,
                                         plotsCount = plots.size,
                                         readingsCount = readings.size,
+                                        shareMembers = shareMembers,
                                         onOpenDevices = { navController.navigate(SoilSenseRoutes.ESP32_DEVICES) },
                                         onOpenPlots = { navController.navigate(SoilSenseRoutes.PLOTS) },
                                         onOpenEditProfile = { navController.navigate(SoilSenseRoutes.EDIT_PROFILE) },
@@ -497,6 +598,11 @@ private fun AuthenticatedSoilSenseApp(
                                                 tempUnit = unit
                                             )
                                         },
+                                        onToggleBackgroundSync = { viewModel.setBackgroundWifiSyncEnabled(it) },
+                                        onInviteMember = { email, name, role ->
+                                            viewModel.inviteFarmMember(email, name, role)
+                                        },
+                                        onRemoveMember = { viewModel.removeFarmMember(it) },
                                         onSignOut = handleSignOut
                                     )
                                 }
@@ -523,6 +629,7 @@ private fun AuthenticatedSoilSenseApp(
                                         devices = devices,
                                         bleState = bleState,
                                         isBusy = isBusy,
+                                        tempUnit = profile.resolvedTempUnit(),
                                         onBack = { navController.popBackStack() },
                                         onOpenDevices = { navController.navigate(SoilSenseRoutes.ESP32_DEVICES) },
                                         onOpenPlots = { navController.navigate(SoilSenseRoutes.PLOTS) },
@@ -551,6 +658,12 @@ private fun AuthenticatedSoilSenseApp(
                                         },
                                         onDeleteDevice = { viewModel.deleteEsp32Device(it) },
                                         onSyncWifiDevice = { viewModel.syncWifiEsp32(it) },
+                                        onProvisionWifiOverBle = { ssid, pass ->
+                                            viewModel.provisionWifiOverBle(ssid, pass)
+                                        },
+                                        onStartBleBackgroundService = { devName ->
+                                            viewModel.startBleBackgroundService(devName)
+                                        },
                                         onShowMessage = { viewModel.postFeedback(it) },
                                         onOpenFirmwareGuide = { navController.navigate(SoilSenseRoutes.ESP32_GUIDE) },
                                         onBack = { navController.popBackStack() }
@@ -586,8 +699,30 @@ private fun AuthenticatedSoilSenseApp(
                                         },
                                         onDeleteReading = { viewModel.deleteReading(it) },
                                         bleState = bleState,
+                                        activities = activities,
+                                        onAddActivity = { plotId, type, title, qty, dur, cost, notes ->
+                                            viewModel.logFarmActivity(plotId, type, title, qty, dur, cost, notes)
+                                        },
+                                        onDeleteActivity = { viewModel.deleteFarmActivity(it) },
                                         onOpenDevices = { navController.navigate(SoilSenseRoutes.ESP32_DEVICES) },
                                         onBack = { navController.popBackStack() }
+                                    )
+                                }
+
+                                // 12. Leaf & Soil Photo Diagnosis Screen (CameraX + Gemini Vision)
+                                composable(SoilSenseRoutes.CROP_SCAN) {
+                                    CropScanScreen(
+                                        plot = activePlot,
+                                        latestReading = latestReadingForPlot,
+                                        devices = devices,
+                                        bleState = bleState,
+                                        diagnosis = aiPhotoDiagnosis,
+                                        isAiBusy = isAiBusy,
+                                        onAnalyzePhoto = { bmp, plot, reading, note, lang ->
+                                            viewModel.diagnoseCropPhoto(bmp, plot, reading, note, lang)
+                                        },
+                                        onBack = { navController.popBackStack() },
+                                        onOpenDevices = { navController.navigate(SoilSenseRoutes.ESP32_DEVICES) }
                                     )
                                 }
 
@@ -598,8 +733,8 @@ private fun AuthenticatedSoilSenseApp(
                                         bleState = bleState,
                                         onBack = { navController.popBackStack() },
                                         onOpenDevices = { navController.navigate(SoilSenseRoutes.ESP32_DEVICES) },
-                                        onCalibrationComplete = {
-                                            viewModel.postFeedback("pH 7.0 reference calibration completed.")
+                                        onCalibrationComplete = { msg ->
+                                            viewModel.postFeedback(msg)
                                         }
                                     )
                                 }

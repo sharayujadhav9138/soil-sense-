@@ -46,6 +46,7 @@ import androidx.compose.ui.unit.dp
 import com.example.data.model.AgronomyAdvisor
 import com.example.data.model.Esp32Device
 import com.example.data.model.SoilPlot
+import com.example.data.model.TempUnit
 import com.example.hardware.BleHardwareState
 import com.example.hardware.BleLinkStatus
 import com.example.localization.LocalAppStrings
@@ -59,6 +60,7 @@ fun LogReadingScreen(
     devices: List<Esp32Device>,
     bleState: BleHardwareState,
     isBusy: Boolean,
+    tempUnit: TempUnit = TempUnit.CELSIUS,
     onBack: () -> Unit,
     onOpenDevices: () -> Unit,
     onOpenPlots: () -> Unit,
@@ -74,7 +76,7 @@ fun LogReadingScreen(
     ) -> Unit
 ) {
     val strings = LocalAppStrings.current
-    var selectedPlotId by rememberSaveable(initialPlotId, plots.size) {
+    var selectedPlotId by rememberSaveable(initialPlotId) {
         mutableStateOf(
             plots.firstOrNull { it.id == initialPlotId }?.id ?: plots.firstOrNull()?.id
         )
@@ -91,7 +93,7 @@ fun LogReadingScreen(
     var errorText by rememberSaveable { mutableStateOf<String?>(null) }
 
     val parsedHumidity = humidityText.toDoubleOrNull()?.takeIf { it in 0.0..100.0 }
-    val parsedTemp = tempText.toDoubleOrNull()?.takeIf { it in -40.0..85.0 }
+    val parsedTempC = tempText.toDoubleOrNull()?.let { tempUnit.toCelsius(it) }?.takeIf { it in -40.0..85.0 }
     val parsedPh = phText.toDoubleOrNull()?.takeIf { it in 0.0..14.0 }
 
     Column(
@@ -220,13 +222,13 @@ fun LogReadingScreen(
                                 OutlinedTextField(
                                     value = tempText,
                                     onValueChange = { tempText = it; errorText = null },
-                                    label = { Text("${strings.soilTemperature} (°C) *") },
-                                    placeholder = { Text("e.g., 24.5") },
+                                    label = { Text("${strings.soilTemperature} (${tempUnit.symbol}) *") },
+                                    placeholder = { Text(if (tempUnit == TempUnit.FAHRENHEIT) "e.g., 76.0" else "e.g., 24.5") },
                                     leadingIcon = { Icon(Icons.Rounded.DeviceThermostat, contentDescription = null) },
                                     trailingIcon = {
-                                        if (parsedTemp != null) {
+                                        if (parsedTempC != null) {
                                             StatusBadgePill(
-                                                status = AgronomyAdvisor.tempStatus(parsedTemp, strings),
+                                                status = AgronomyAdvisor.tempStatus(parsedTempC, strings),
                                                 modifier = Modifier.padding(end = 8.dp)
                                             )
                                         }
@@ -346,7 +348,7 @@ fun LogReadingScreen(
                         Button(
                             onClick = {
                                 val h = humidityText.toDoubleOrNull()
-                                val t = tempText.toDoubleOrNull()
+                                val tC = tempText.toDoubleOrNull()?.let { tempUnit.toCelsius(it) }
                                 val ph = phText.toDoubleOrNull()
                                 val n = nText.toDoubleOrNull() ?: 0.0
                                 val p = pText.toDoubleOrNull() ?: 0.0
@@ -354,13 +356,17 @@ fun LogReadingScreen(
 
                                 when {
                                     h == null || h !in 0.0..100.0 -> errorText = "Soil humidity must be between 0 and 100%."
-                                    t == null || t !in -40.0..85.0 -> errorText = "Soil temperature must be between -40 and 85 °C."
+                                    tC == null || tC !in -40.0..85.0 -> errorText = if (tempUnit == TempUnit.FAHRENHEIT) {
+                                        "Soil temperature must be between -40 and 185 °F."
+                                    } else {
+                                        "Soil temperature must be between -40 and 85 °C."
+                                    }
                                     ph == null || ph !in 0.0..14.0 -> errorText = "Soil pH must be between 0 and 14."
                                     else -> {
                                         onSubmit(
                                             activePlot.id,
                                             h,
-                                            t,
+                                            tC,
                                             ph,
                                             n.coerceIn(0.0, 2000.0),
                                             p.coerceIn(0.0, 2000.0),

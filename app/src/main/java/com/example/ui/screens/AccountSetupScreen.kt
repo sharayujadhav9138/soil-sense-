@@ -48,9 +48,11 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import com.example.R
+import com.example.data.model.CropPresets
 import com.example.data.model.FarmScale
 import com.example.data.model.SoilType
 import com.example.data.model.TempUnit
+import com.example.localization.LocalAppLanguage
 import com.example.localization.LocalAppStrings
 import com.example.ui.components.LanguageSelectorSection
 
@@ -74,6 +76,7 @@ fun AccountSetupScreen(
     onSignOut: () -> Unit
 ) {
     val strings = LocalAppStrings.current
+    val language = LocalAppLanguage.current
     var fullName by rememberSaveable { mutableStateOf(initialFullName) }
     var farmName by rememberSaveable { mutableStateOf("") }
     var location by rememberSaveable { mutableStateOf("") }
@@ -244,7 +247,7 @@ fun AccountSetupScreen(
                             FilterChip(
                                 selected = selectedSoilType == soil,
                                 onClick = { selectedSoilType = soil },
-                                label = { Text(soil.label) },
+                                label = { Text(strings.soilTypeLabel(soil)) },
                                 modifier = Modifier.testTag("setup_soil_${soil.name.lowercase()}")
                             )
                         }
@@ -262,7 +265,7 @@ fun AccountSetupScreen(
                             FilterChip(
                                 selected = selectedFarmScale == scale,
                                 onClick = { selectedFarmScale = scale },
-                                label = { Text(scale.label) },
+                                label = { Text(strings.farmScaleLabel(scale)) },
                                 modifier = Modifier.testTag("setup_scale_${scale.name.lowercase()}")
                             )
                         }
@@ -277,7 +280,7 @@ fun AccountSetupScreen(
                             FilterChip(
                                 selected = selectedTempUnit == unit,
                                 onClick = { selectedTempUnit = unit },
-                                label = { Text(unit.label) },
+                                label = { Text(strings.tempUnitLabel(unit)) },
                                 modifier = Modifier.testTag("setup_unit_${unit.name.lowercase()}")
                             )
                         }
@@ -318,6 +321,24 @@ fun AccountSetupScreen(
                     }
 
                     if (createFirstPlot) {
+                        Text(strings.cropPresetLabel, style = MaterialTheme.typography.labelMedium)
+                        FlowRow(
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            verticalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            CropPresets.all.forEach { preset ->
+                                val presetLabel = preset.displayName(language)
+                                FilterChip(
+                                    selected = starterCrop.equals(presetLabel, ignoreCase = true) ||
+                                        starterCrop.equals(preset.englishName, ignoreCase = true),
+                                    onClick = {
+                                        starterCrop = presetLabel
+                                        selectedSoilType = preset.recommendedSoil
+                                    },
+                                    label = { Text(presetLabel) }
+                                )
+                            }
+                        }
                         OutlinedTextField(
                             value = starterPlotName,
                             onValueChange = { starterPlotName = it },
